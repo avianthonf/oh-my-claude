@@ -19,6 +19,8 @@ import {
 	type Capabilities,
 	type ClientCall,
 	type Command,
+	type PlanOption,
+	type RawCommand,
 	type DaemonToExt,
 	type Envelope,
 	type ExtToDaemon,
@@ -206,7 +208,7 @@ export class Daemon {
 					title: o.title as string | undefined,
 					planPath: o.planPath as string | undefined,
 					planContent: o.planContent as string | undefined,
-					choices: (o.choices as string[] | undefined) ?? [],
+					choices: (o.choices as PlanOption[] | undefined) ?? [],
 					tiers: o.tiers as unknown[] | undefined,
 				});
 				this.#notifyAttached(l, `plan review ${String(o.reviewId)} pending; answer with the answer op`);
@@ -336,7 +338,7 @@ export class Daemon {
 			case "link":
 				return this.#link(a);
 			case "rpc_raw":
-				return this.#call(this.#get(a.sessionId), a.frame as Command);
+				return this.#rpcRaw(a);
 			default:
 				throw new Error(`unknown op ${String(call.op)}`);
 		}
@@ -679,6 +681,13 @@ export class Daemon {
 		return { reach: "viaAgent", delivered: true };
 	}
 
+	/** Forwards an omp RPC command as-is. `bash` is refused: shell commands run only through `exec`, in the daemon. */
+	#rpcRaw(a: Record<string, unknown>): Promise<unknown> {
+		const frame = a.frame as RawCommand;
+		if (frame.type === "bash") throw new Error("bash runs only through the exec op");
+		return this.#call(this.#get(a.sessionId), frame);
+	}
+
 	async #exec(a: Record<string, unknown>): Promise<unknown> {
 		const l = this.#get(a.sessionId);
 		if (a.kind === "tool") throw new Error("exec kind tool needs upstream invoke_tool; not available");
@@ -721,12 +730,12 @@ export class Daemon {
 	}
 
 	/** Fire-and-forget: no reply is awaited (used when the extension is about to exit). */
-	#sendCmd(l: Live, cmd: Command): void {
+	#sendCmd(l: Live, cmd: Command | RawCommand): void {
 		if (!l.ext) throw new Error(`session ${l.sessionId} extension not connected`);
 		l.ext.wire.send({ t: "cmd", id: randomUUID(), cmd });
 	}
 
-	async #call(l: Live, cmd: Command): Promise<unknown> {
+	async #call(l: Live, cmd: Command | RawCommand): Promise<unknown> {
 		if (!l.ext) throw new Error(`session ${l.sessionId} extension not connected`);
 		const id = randomUUID();
 		const d = Promise.withResolvers<ExtRes>();

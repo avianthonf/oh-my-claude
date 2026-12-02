@@ -12,6 +12,7 @@ const BACKOFF_MAX_MS = 5_000;
 export interface Link {
 	send(frame: ExtToDaemon): void;
 	close(): void;
+	connected(): boolean;
 }
 
 /** Starts the daemon detached; its flock makes duplicate starts exit harmlessly. */
@@ -42,6 +43,7 @@ export function createLink(opts: {
 	let backoff = BACKOFF_MIN_MS;
 	let spawnedThisRound = false;
 	let timer: NodeJS.Timeout | undefined;
+	let online = false;
 
 	const scheduleReconnect = (): void => {
 		if (closed || timer) return;
@@ -60,6 +62,7 @@ export function createLink(opts: {
 		let opened = false;
 		s.on("connect", () => {
 			opened = true;
+			online = true;
 			backoff = BACKOFF_MIN_MS;
 			spawnedThisRound = false;
 			const hello = opts.getHello();
@@ -71,6 +74,7 @@ export function createLink(opts: {
 		});
 		s.on("error", () => {});
 		s.on("close", () => {
+			online = false;
 			if (socket === s) socket = undefined;
 			if (!opened && !spawnedThisRound) {
 				spawnedThisRound = true;
@@ -85,6 +89,9 @@ export function createLink(opts: {
 	return {
 		send(frame) {
 			if (socket && !socket.destroyed && socket.writable) socket.write(encode(frame));
+		},
+		connected() {
+			return online && socket !== undefined && !socket.destroyed && socket.writable;
 		},
 		close() {
 			closed = true;

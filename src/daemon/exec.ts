@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Subprocess } from "bun";
+import type { ExecResult } from "../protocol.ts";
 
 export interface RunResult {
 	code: number;
@@ -36,17 +37,6 @@ export function resolveInside(root: string, rel: string): string {
 	}
 	if (!statSync(abs).isDirectory()) throw new Error(`cwd ${rel} is not a directory`);
 	return abs;
-}
-
-export interface BashRun {
-	/** True when the call returned before the command finished; `jobId` then fetches the rest. */
-	timedOut: boolean;
-	jobId?: string;
-	running: boolean;
-	exitCode?: number;
-	stdout: string;
-	stderr: string;
-	truncated: boolean;
 }
 
 class Job {
@@ -92,7 +82,7 @@ export class BashJobs {
 	readonly #jobs = new Map<string, Job>();
 
 	/** Runs `command` in `cwd` (already resolved inside the session root). */
-	async run(sessionId: string, cwd: string, command: string, capMs = BASH_CAP_MS): Promise<BashRun> {
+	async run(sessionId: string, cwd: string, command: string, capMs = BASH_CAP_MS): Promise<ExecResult> {
 		const job = new Job(sessionId, command, cwd);
 		const cap = Promise.withResolvers<boolean>();
 		const timer = setTimeout(() => cap.resolve(true), capMs);
@@ -111,10 +101,10 @@ export class BashJobs {
 	}
 
 	/** Output so far for a job of `sessionId`. A finished job is released once its result is returned. */
-	fetch(sessionId: string, jobId: string): Omit<BashRun, "timedOut"> & { jobId: string } {
+	fetch(sessionId: string, jobId: string): ExecResult {
 		const job = this.#jobs.get(jobId);
 		if (!job || job.sessionId !== sessionId) throw new Error(`no job ${jobId} in session ${sessionId}`);
-		const out = { jobId, running: job.running, exitCode: job.exitCode, stdout: job.stdout, stderr: job.stderr, truncated: job.truncated };
+		const out: ExecResult = { timedOut: true, jobId, running: job.running, exitCode: job.exitCode, stdout: job.stdout, stderr: job.stderr, truncated: job.truncated };
 		if (!job.running) this.#jobs.delete(jobId);
 		return out;
 	}

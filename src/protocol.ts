@@ -75,8 +75,25 @@ export interface SessionInfo {
 	tmuxPane?: string;
 }
 
+/** One answer a plan review offers; `id` is what `x_plan_resolve` sends back as `choice`. */
+export interface PlanOption {
+	id: string;
+	label: string;
+	disabled?: boolean;
+}
+
+/** A plan review awaiting an answer, as the extension reports it. */
+export interface PlanReviewFrame {
+	reviewId: string;
+	title?: string;
+	planPath?: string;
+	planContent?: string;
+	choices: PlanOption[];
+	tiers?: unknown[];
+}
+
 export type PendingUi =
-	| { requestId: string; kind: "plan_review"; title?: string; planPath?: string; planContent?: string; choices: string[]; tiers?: unknown[] }
+	| { requestId: string; kind: "plan_review"; title?: string; planPath?: string; planContent?: string; choices: PlanOption[]; tiers?: unknown[] }
 	| { requestId: string; kind: "select" | "confirm" | "input" | "editor" | "form" | "approval"; payload: unknown }
 	| { requestId: string; kind: "screen_prompt"; screen: string };
 
@@ -85,7 +102,7 @@ export type PendingUi =
 /** RPC-shaped command (omp://rpc.md `RpcCommand`) or one of ours. `type` is the discriminator. */
 export type Command = RpcCommand | XCommand;
 
-/** Subset we implement in the extension; any other `type` is forwarded best-effort and may fail with `unsupported`. */
+/** The omp RPC commands this daemon types. Anything else is sent only through `rpc_raw` as a `RawCommand`. */
 export type RpcCommand =
 	| { type: "prompt"; message: string; streamingBehavior?: "steer" | "followUp" }
 	| { type: "steer"; message: string }
@@ -101,9 +118,13 @@ export type RpcCommand =
 	| { type: "get_subagent_messages"; subagentId?: string; fromByte?: number }
 	| { type: "steer_subagent"; subagentId: string; message: string }
 	| { type: "cancel_subagent"; subagentId: string }
-	| { type: "get_available_commands" }
-	| { type: "bash"; command: string }
-	| { type: string; [k: string]: unknown };
+	| { type: "get_available_commands" };
+
+/** Passthrough for the `rpc_raw` op only: an omp RPC command this module does not type. */
+export interface RawCommand {
+	type: string;
+	[k: string]: unknown;
+}
 
 export type XCommand =
 	| { type: "x_deliver"; message: string; mode: "prompt" | "steer" | "follow_up" | "aside" }
@@ -116,8 +137,15 @@ export type XCommand =
 	| { type: "x_shutdown" }
 	| { type: "x_screen" }
 	| { type: "x_open_plan_review" }
-	/** Returns queued message texts; currently unsupported (omp exposes only hasPendingMessages). */
-	| { type: "x_queue_snapshot" };
+	/** Returns the queued message texts; currently unsupported (omp exposes only hasPendingMessages). */
+	| { type: "x_queue_snapshot" }
+	/** Aborts a busy session and restores its queued messages to the input; used by takeover. */
+	| { type: "abort_and_restore_queue" };
+
+/** Reply data of `x_queue_snapshot`. */
+export interface QueueSnapshot {
+	texts: string[];
+}
 
 /** Extension -> daemon, first frame. */
 export interface HelloFrame {
@@ -148,13 +176,13 @@ export type ExtToDaemon =
 
 export type DaemonToExt =
 	| { t: "welcome"; proto: number; attachedChats: string[] }
-	| { t: "cmd"; id: string; cmd: Command }
+	| { t: "cmd"; id: string; cmd: Command | RawCommand }
 	| { t: "attach_changed"; attachedChats: string[] }
 	| { t: "ping" };
 
 /** omp AgentSessionEvent passthrough plus the extension-observed events we rely on. */
 export type SessionEvent =
-	| { type: "plan_review_requested"; reviewId: string; title?: string; planPath?: string; planContent?: string; choices: string[]; tiers?: unknown[] }
+	| ({ type: "plan_review_requested" } & PlanReviewFrame)
 	| { type: "plan_review_resolved"; reviewId: string; choice?: string; by: "local" | "extension" }
 	| { type: "mode_changed"; state: unknown }
 	| { type: "busy"; busy: boolean }
@@ -230,6 +258,30 @@ export interface InboxItem {
 }
 
 export type ClientFrame = { t: "result"; id: string; envelope: Envelope };
+
+/** `exec` op args. A new bash command runs in the session cwd; a `jobId` fetches the output of a job that outlived its cap. */
+export type ExecArgs =
+	| { sessionId: string; kind: "bash"; command: string; cwd?: string }
+	| { sessionId: string; kind: "bash"; jobId: string };
+
+/** `exec` op result. `jobId` is present only when the call returned before the command finished. */
+export interface ExecResult {
+	timedOut: boolean;
+	jobId?: string;
+	running: boolean;
+	exitCode?: number;
+	stdout: string;
+	stderr: string;
+	truncated: boolean;
+}
+
+/** `settings` action result. `restartRequired` is true whenever config.yml was written. */
+export interface SettingsResult {
+	get: Record<string, unknown>;
+	set: { key: string; value: unknown }[];
+	restartRequired: boolean;
+	note?: string;
+}
 
 // ─── Wrapper control socket ($OMC_WRAP_SOCK, 0600, JSONL; daemon is the only client) ─────
 

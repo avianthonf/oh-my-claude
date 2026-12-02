@@ -1,7 +1,7 @@
 /** Executes daemon-issued commands (RpcCommand | XCommand) against the omp session. */
 
-import { readFile } from "node:fs/promises";
-import type { Command } from "../protocol.ts";
+import { open, stat } from "node:fs/promises";
+import type { Command, RawCommand } from "../protocol.ts";
 import type { OmpCtx, OmpPi } from "./omp-types.ts";
 
 export type CommandResult =
@@ -12,7 +12,7 @@ export type CommandResult =
 type KnownType =
 	| "prompt" | "steer" | "follow_up" | "abort" | "abort_and_prompt" | "get_state" | "get_entries"
 	| "set_model" | "set_thinking_level" | "compact" | "get_subagents" | "get_subagent_messages"
-	| "steer_subagent" | "cancel_subagent" | "get_available_commands" | "bash"
+	| "steer_subagent" | "cancel_subagent" | "get_available_commands" | "abort_and_restore_queue"
 	| "x_deliver" | "x_plan_resolve" | "x_mode_set" | "x_mode_get" | "x_run_command"
 	| "x_set_editor_text" | "x_notice" | "x_shutdown" | "x_screen"
 	| "x_open_plan_review" | "x_queue_snapshot";
@@ -26,10 +26,79 @@ const fail = (error: unknown): CommandResult => ({
 /** omp exposes no extension API for the subagent registry; stated explicitly rather than faked. */
 const SUBAGENT_UNSUPPORTED = "subagent control is not reachable from the omp extension API (upstream pending)";
 
-export async function executeCommand(input: Command, pi: OmpPi, ctx: OmpCtx): Promise<CommandResult> {
-	// The Command union keeps a catch-all `{ type: string }` member that hides field types; narrow to known variants.
-	// `abort_and_restore_queue` is absent from protocol.ts `Command`; it reaches the catch-all member.
-	const cmd = input as Extract<Command, { type: KnownType }> | { type: "abort_and_restore_queue" };
+/** Idle wait after an abort before a replacement prompt is sent. */
+const IDLE_POLL_MS = 50;
+const IDLE_TIMEOUT_MS = 5_000;
+const waitIdle = async (ctx: OmpCtx): Promise<void> => {
+	const deadline = Date.now() + IDLE_TIMEOUT_MS;
+	while (!ctx.isIdle()) {
+		if (Date.now() >= deadline) throw new Error("agent did not become idle within 5s after abort");
+		const { promise, resolve } = Promise.withResolvers<void>();
+		setTimeout(resolve, IDLE_POLL_MS);
+		await promise;
+	}
+};
+
+/** Per-file read cursor: a poll parses only the bytes appended since the previous one. */
+interface Cursor {
+	ino: number;
+	offset: number;
+	pending: Buffer;
+	entries: unknown[];
+}
+const cursors = new Map<string, Cursor>();
+
+/** One JSONL line as an entry; blank, non-JSON, and the fixed-width `title` slot yield undefined. */
+const parseLine = (line: string): unknown => {
+	if (!line.trim()) return undefined;
+	let value: unknown;
+	try {
+		value = JSON.parse(line);
+	} catch {
+		return undefined;
+	}
+	if (typeof value === "object" && value !== null && "type" in value && value.type === "title") return undefined;
+	return value;
+};
+
+/**
+ * Entries of a session file, read incrementally (omp://session.md). A trailing partial line is held until its
+ * newline arrives. The cursor resets when the file shrinks or its inode changes.
+ */
+export async function readSessionEntries(file: string): Promise<unknown[]> {
+	const st = await stat(file);
+	let cur = cursors.get(file);
+	if (!cur || cur.ino !== st.ino || st.size < cur.offset) {
+		cur = { ino: st.ino, offset: 0, pending: Buffer.alloc(0), entries: [] };
+		cursors.set(file, cur);
+	}
+	if (st.size > cur.offset) {
+		const handle = await open(file, "r");
+		let chunk: Buffer;
+		try {
+			chunk = Buffer.alloc(st.size - cur.offset);
+			const { bytesRead } = await handle.read(chunk, 0, chunk.length, cur.offset);
+			chunk = chunk.subarray(0, bytesRead);
+		} finally {
+			await handle.close();
+		}
+		cur.offset += chunk.length;
+		const buf = Buffer.concat([cur.pending, chunk]);
+		const last = buf.lastIndexOf(0x0a);
+		cur.pending = buf.subarray(last + 1);
+		if (last >= 0) {
+			for (const line of buf.subarray(0, last).toString("utf8").split("\n")) {
+				const entry = parseLine(line);
+				if (entry !== undefined) cur.entries.push(entry);
+			}
+		}
+	}
+	return cur.entries;
+}
+
+export async function executeCommand(input: Command | RawCommand, pi: OmpPi, ctx: OmpCtx): Promise<CommandResult> {
+	// The Command union keeps a catch-all `{ type: string }` member that hides field types; narrow to the known variants.
+	const cmd = input as Extract<Command, { type: KnownType }>;
 	try {
 		switch (cmd.type) {
 			case "prompt":
@@ -46,6 +115,7 @@ export async function executeCommand(input: Command, pi: OmpPi, ctx: OmpCtx): Pr
 				return { success: true };
 			case "abort_and_prompt":
 				ctx.abort();
+				await waitIdle(ctx);
 				pi.sendUserMessage(cmd.message);
 				return { success: true };
 			case "x_deliver":
@@ -69,8 +139,7 @@ export async function executeCommand(input: Command, pi: OmpPi, ctx: OmpCtx): Pr
 			case "get_entries": {
 				const file = ctx.sessionManager.getSessionFile?.();
 				if (!file) return unsupported("session file is not available in this session");
-				const lines = (await readFile(file, "utf8")).split("\n").filter((l) => l.trim());
-				const entries = lines.map((l) => JSON.parse(l) as unknown);
+				const entries = await readSessionEntries(file);
 				if (!cmd.since) return { success: true, data: { entries } };
 				const since = cmd.since;
 				const at = entries.findIndex((e) => typeof e === "object" && e !== null && "id" in e && e.id === since);
@@ -98,15 +167,6 @@ export async function executeCommand(input: Command, pi: OmpPi, ctx: OmpCtx): Pr
 			case "get_available_commands":
 				if (!pi.getCommands) return unsupported("getCommands is not exposed by this omp build");
 				return { success: true, data: { commands: pi.getCommands() } };
-			case "bash": {
-				const proc = Bun.spawn(["sh", "-c", cmd.command], { cwd: ctx.cwd, stdout: "pipe", stderr: "pipe" });
-				const [stdout, stderr, code] = await Promise.all([
-					new Response(proc.stdout).text(),
-					new Response(proc.stderr).text(),
-					proc.exited,
-				]);
-				return { success: true, data: { stdout, stderr, exitCode: code } };
-			}
 			case "x_plan_resolve": {
 				const input = cmd.choice === "refine" ? { feedback: cmd.feedback ?? "" } : cmd.role ? { role: cmd.role } : undefined;
 				const ok = await ctx.resolvePlanReview(cmd.reviewId, cmd.choice, input);

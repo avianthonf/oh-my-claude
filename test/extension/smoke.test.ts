@@ -109,6 +109,7 @@ test("plan_review_requested normalizes options to choices and planFilePath to pl
 	ohMyClaudeExtension(pi);
 	await handlers.get("session_start")?.({}, ctx);
 	const before = frames.length;
+	for (let i = 0; i < 100 && !frames.slice(before).some((f) => f.t === "hello"); i++) await Bun.sleep(20);
 	await handlers.get("plan_review_requested")?.(
 		{
 			type: "plan_review_requested",
@@ -130,5 +131,5 @@ test("plan_review_requested normalizes options to choices and planFilePath to pl
 		await Bun.sleep(20);
 		evt = frames.slice(before).find((f) => f.t === "evt");
 	}
-	expect(evt).toMatchObject({ ev: { type: "plan_review_requested", reviewId: "r1", planPath: "/tmp/plan.md", choices: ["execute"] } });
+	expect(evt).toMatchObject({ ev: { type: "plan_review_requested", reviewId: "r1", planPath: "/tmp/plan.md", choices: [{ id: "execute", label: "Approve and execute" }, { id: "refine", label: "Refine plan", disabled: true }] } });
 });

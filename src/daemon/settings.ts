@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { isMap, isNode, parseDocument, type Document } from "yaml";
+import type { SettingsResult } from "../protocol.ts";
 
 /**
  * omp 19.3.0 has no settings get/set route for an external caller: `/settings` is a TUI screen. Settings are
@@ -13,31 +15,22 @@ export interface SettingsRequest {
 	set?: Record<string, unknown>;
 }
 
-export interface SettingsResult {
-	get: Record<string, unknown>;
-	set: { key: string; value: unknown }[];
-	restartRequired: boolean;
-	note?: string;
-}
-
-type Mapping = Record<string, unknown>;
-
 const RESTART_NOTE =
 	"written to config.yml: omp processes started later pick it up; already running sessions keep their current values";
 
-export function readConfig(path: string = OMP_CONFIG_PATH): Mapping {
-	if (!existsSync(path)) return {};
-	const parsed: unknown = Bun.YAML.parse(readFileSync(path, "utf8"));
-	if (parsed === null || parsed === undefined) return {};
-	if (typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${path} is not a YAML mapping`);
-	return parsed as Mapping;
+/** Parses config.yml with the `yaml` package so comments and formatting survive a later write. A missing file is empty. */
+export function readConfig(path: string = OMP_CONFIG_PATH): Document {
+	const doc = parseDocument(existsSync(path) ? readFileSync(path, "utf8") : "");
+	if (doc.errors.length > 0) throw new Error(`${path}: ${doc.errors[0]?.message}`);
+	if (doc.contents !== null && !isMap(doc.contents)) throw new Error(`${path} is not a YAML mapping`);
+	return doc;
 }
 
 /** Writes via a temp file and rename so a crash never leaves a half-written config. */
-export function writeConfig(cfg: Mapping, path: string = OMP_CONFIG_PATH): void {
+export function writeConfig(doc: Document, path: string = OMP_CONFIG_PATH): void {
 	mkdirSync(dirname(path), { recursive: true });
 	const tmp = `${path}.omc-tmp`;
-	writeFileSync(tmp, Bun.YAML.stringify(cfg, null, 2) + "\n");
+	writeFileSync(tmp, doc.toString());
 	renameSync(tmp, path);
 }
 
@@ -47,29 +40,19 @@ function splitKey(key: string): string[] {
 	return parts;
 }
 
-export function getSetting(cfg: Mapping, key: string): unknown {
-	let node: unknown = cfg;
-	for (const part of splitKey(key)) {
-		if (!node || typeof node !== "object" || Array.isArray(node)) return undefined;
-		node = (node as Mapping)[part];
-	}
-	return node;
+export function getSetting(doc: Document, key: string): unknown {
+	const node = doc.getIn(splitKey(key), true);
+	return isNode(node) ? node.toJSON() : node;
 }
 
-/** Sets a dotted key, creating intermediate mappings. Refuses to replace a scalar on the path. */
-export function setSetting(cfg: Mapping, key: string, value: unknown): void {
+/** Sets a dotted key, creating intermediate mappings. Refuses to replace a non-mapping on the path. */
+export function setSetting(doc: Document, key: string, value: unknown): void {
 	const parts = splitKey(key);
-	let node: Mapping = cfg;
-	for (const part of parts.slice(0, -1)) {
-		const next = node[part];
-		if (next === undefined || next === null) {
-			node[part] = {};
-		} else if (typeof next !== "object" || Array.isArray(next)) {
-			throw new Error(`setting ${key}: ${part} is not a mapping`);
-		}
-		node = node[part] as Mapping;
+	for (let i = 1; i < parts.length; i++) {
+		const node = doc.getIn(parts.slice(0, i), true);
+		if (node !== undefined && !isMap(node)) throw new Error(`setting ${key}: ${parts.slice(0, i).join(".")} is not a mapping`);
 	}
-	node[parts[parts.length - 1] as string] = value;
+	doc.setIn(parts, value);
 }
 
 /** Applies a get/set request to the config file; `restartRequired` is true whenever anything was written. */

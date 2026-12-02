@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MARKER } from "../../src/wrap/shim.ts";
@@ -57,9 +57,9 @@ describe("settings config.yml", () => {
 			expect(r.get).toEqual({ "retry.enabled": true, "retry.maxRetries": 5 });
 			expect(r.set).toHaveLength(2);
 			expect(r.restartRequired).toBe(true);
-			const cfg = readConfig(path);
-			expect(cfg.symbolPreset).toBe("unicode");
-			expect(getSetting(cfg, "bash.timeout")).toBe(9);
+			const doc = readConfig(path);
+			expect(getSetting(doc, "symbolPreset")).toBe("unicode");
+			expect(getSetting(doc, "bash.timeout")).toBe(9);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -76,15 +76,37 @@ describe("settings config.yml", () => {
 		}
 	});
 	test("setSetting refuses to descend through a scalar", () => {
-		const cfg: Record<string, unknown> = { retry: 3 };
-		expect(() => setSetting(cfg, "retry.enabled", true)).toThrow("not a mapping");
+		const dir = mkdtempSync(join(tmpdir(), "omc-cfg-"));
+		const path = join(dir, "config.yml");
+		try {
+			writeFileSync(path, "retry: 3\n");
+			expect(() => setSetting(readConfig(path), "retry.enabled", true)).toThrow("not a mapping");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
-	test("writeConfig round-trips through Bun.YAML", () => {
+	test("a comment survives a set", () => {
+		const dir = mkdtempSync(join(tmpdir(), "omc-cfg-"));
+		const path = join(dir, "config.yml");
+		try {
+			writeFileSync(path, "# keep me\nretry:\n  enabled: true # inline\n");
+			applySettings({ set: { "retry.maxRetries": 5 } }, path);
+			const text = readFileSync(path, "utf8");
+			expect(text).toContain("# keep me");
+			expect(text).toContain("# inline");
+			expect(getSetting(readConfig(path), "retry.maxRetries")).toBe(5);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+	test("writeConfig round-trips a document", () => {
 		const dir = mkdtempSync(join(tmpdir(), "omc-cfg-"));
 		const path = join(dir, "nested", "config.yml");
 		try {
-			writeConfig({ a: { b: [1, "x"] } }, path);
-			expect(readConfig(path)).toEqual({ a: { b: [1, "x"] } });
+			const doc = readConfig(path);
+			doc.setIn(["a", "b"], [1, "x"]);
+			writeConfig(doc, path);
+			expect(readConfig(path).toJSON()).toEqual({ a: { b: [1, "x"] } });
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
