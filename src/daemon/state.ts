@@ -138,6 +138,7 @@ export class Daemon {
 		private readonly code: { loaded: string; onDisk: () => string } = defaultCode(),
 	) {
 		const d = Promise.withResolvers<void>();
+		audit(layout.audit, { op: "daemon_start", pid: process.pid, codeHash: this.code.loaded });
 		this.done = d.promise;
 		this.#finish = d.resolve;
 		this.chats.restore(loadPending(layout.pendingInbox));
@@ -265,7 +266,7 @@ export class Daemon {
 		this.#cancel();
 		audit(this.layout.audit, {
 			op: "ext_hello", sessionId: h.sessionId, sessionFile: h.sessionFile, pid: h.pid, spawnedBy: h.spawnedBy, pendingSpawn: pending !== undefined,
-			rebound: owner !== undefined && l === owner, proc: h.proc,
+			rebound: owner !== undefined && l === owner, proc: h.proc, codeHash: h.codeHash,
 		});
 		this.#maybeDrain(h);
 		return [...l.attached];
