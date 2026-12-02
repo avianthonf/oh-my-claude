@@ -69,7 +69,7 @@ const tools: ToolDef[] = [
 		description: [
 			"Give an omp session a message as its user.",
 			"- prompt: start a turn (use when idle). steer: redirect the current turn at its next step. follow_up: run after the current turn. aside: a note the agent sees at the next step without interrupting.",
-			"- Returns at once. Watch progress with events.",
+			"- Returns at once with runId: the run this message started or joined. Get its reply with status.",
 		].join("\n"),
 		shape: {
 			chat,
@@ -78,6 +78,23 @@ const tools: ToolDef[] = [
 			mode: z.enum(["prompt", "steer", "follow_up", "aside"]),
 		},
 		annotations: annotate("Send message"),
+	},
+	{
+		name: "status",
+		title: "Session status",
+		op: "status",
+		description: [
+			"The session's run state: running, waiting (a dialog needs an answer; pending says what), completed (reply is omp's final message, subagentNote lists subagent outcomes), or failed (stop waiting; tell the user).",
+			"- Pass the runId from send: a reply is returned only if it ends that run. stale:true means no activity for 2 minutes.",
+			"- wait_ms (max 45000) blocks while running. omp background jobs are not tracked here.",
+		].join("\n"),
+		shape: {
+			chat,
+			sessionId,
+			runId: z.number().int().nonnegative().optional(),
+			wait_ms: z.number().int().nonnegative().max(MAX_WAIT_MS).optional(),
+		},
+		annotations: annotate("Session status", { readOnly: true }),
 	},
 	{
 		name: "control",

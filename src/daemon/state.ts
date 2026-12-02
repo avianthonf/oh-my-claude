@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, type FSWatcher, readFileSync, rmSync, statSync, watch as fsWatch, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { audit } from "./audit.ts";
 import { codeHash } from "../version.ts";
@@ -14,7 +15,8 @@ import type { RemoteAdmin } from "../remote/index.ts";
 import { applySettings, type SettingsRequest } from "./settings.ts";
 import { EventRing, summarize } from "./ring.ts";
 import { scanStored, storedPage } from "./stored.ts";
-import { listSubagents, readSubagent } from "./subagents.ts";
+import { listSubagents, readSubagent, scanSubagents, type ScanMemo } from "./subagents.ts";
+import { type DeliveryMode, initialFacts, type RunFacts, type RunSignal, type RunState, type RunView, step, view } from "./run-state.ts";
 import { TmuxPane } from "./tmux.ts";
 import { WrapTarget } from "./wrap.ts";
 import {
@@ -80,6 +82,18 @@ interface Live {
 	/** Spawn token of the PTY this session runs under; survives omp restarts (new pid) inside the same PTY. */
 	spawnToken?: string;
 	replies: Map<string, Deferred<ExtRes>>;
+	run: RunFacts;
+	runState: RunState;
+	runStale: boolean;
+	watch?: RunWatch;
+}
+
+interface RunWatch {
+	timer: Timer;
+	watcher?: FSWatcher;
+	memo: ScanMemo;
+	/** Main transcript size at the last scan; -1 before the first. */
+	mainSize: number;
 }
 
 const SPAWN_TIMEOUT_MS = 30_000;
@@ -117,6 +131,8 @@ export class Daemon {
 	readonly chats = new Chats();
 	readonly done: Promise<void>;
 	#live = new Map<string, Live>();
+	/** Run facts of sessions that ended, so `status` reports `failed` instead of "no live session". */
+	#ended = new Map<string, RunFacts>();
 	#spawns = new Map<string, Spawn>();
 	/** Open client connections and in-flight requests; each keeps the daemon from its grace shutdown. */
 	#holds = 0;
@@ -283,6 +299,7 @@ export class Daemon {
 			if (l.spawnToken) this.#expireAfterWindow(l);
 			else {
 				this.#live.delete(sessionId);
+				this.#gone(l, "omp disconnected");
 				this.#notifyAttached(l, `session ${sessionId} disconnected`);
 			}
 		}
@@ -294,6 +311,7 @@ export class Daemon {
 		setTimeout(() => {
 			if (this.#live.get(l.sessionId) !== l || l.ext || l.pty) return;
 			this.#live.delete(l.sessionId);
+			this.#gone(l, "omp disconnected and did not come back");
 			this.#notifyAttached(l, `session ${l.sessionId} disconnected`);
 			this.#scheduleGrace();
 		}, REATTACH_WINDOW_MS);
@@ -330,6 +348,7 @@ export class Daemon {
 	#onEvent(l: Live, ev: SessionEvent): void {
 		l.ring.push(ev);
 		const o = ev as Record<string, unknown>;
+		this.#signal(l, runSignalOf(ev));
 		switch (ev.type) {
 			case "plan_review_requested":
 				l.pendingUi.push({
@@ -341,6 +360,7 @@ export class Daemon {
 					choices: (o.choices as PlanOption[] | undefined) ?? [],
 					tiers: o.tiers as unknown[] | undefined,
 				});
+				this.#signal(l, { t: "pending", pending: l.pendingUi });
 				this.#notifyAttached(l, `plan review ${String(o.reviewId)} pending; answer with the answer op`, String(o.reviewId));
 				return;
 			case "plan_review_resolved":
@@ -364,6 +384,7 @@ export class Daemon {
 	/** A plan review or ask dialog is no longer pending: forget it and retract its notices from every inbox. */
 	#resolveRequest(l: Live, requestId: string): void {
 		l.pendingUi = l.pendingUi.filter((p) => p.requestId !== requestId);
+		this.#signal(l, { t: "pending", pending: l.pendingUi });
 		this.chats.dropRequest(l.sessionId, requestId);
 	}
 
@@ -371,6 +392,7 @@ export class Daemon {
 	#openAsk(l: Live, requestId: string): void {
 		const ui = { requestId, kind: "screen_prompt" as const, screen: "" };
 		l.pendingUi.push(ui);
+		this.#signal(l, { t: "pending", pending: l.pendingUi });
 		this.#notifyAttached(l, `ask dialog ${requestId} pending; answer with the answer op`, requestId);
 		this.#screen(l).then(
 			(s) => {
@@ -417,6 +439,7 @@ export class Daemon {
 		this.#stopping = true;
 		this.#cancel();
 		const sessions = [...this.#live.values()];
+		for (const l of sessions) this.#unwatch(l);
 		for (const l of sessions) {
 			if (l.pty) {
 				this.#notifyAttached(
@@ -483,6 +506,8 @@ export class Daemon {
 		switch (call.op) {
 			case "sessions":
 				return this.#sessions(call.chat, a);
+			case "status":
+				return this.#status(a);
 			case "send":
 				return this.#send(a);
 			case "control":
@@ -664,7 +689,10 @@ export class Daemon {
 		for (const l of this.#live.values()) {
 			if (l.pty !== pty) continue;
 			l.pty = undefined;
-			if (!l.ext) this.#live.delete(l.sessionId);
+			if (!l.ext) {
+				this.#live.delete(l.sessionId);
+				this.#gone(l, "omp process exited");
+			}
 			if (!this.#stopping) this.#notifyAttached(l, `session ${l.sessionId} exited`);
 		}
 		this.#scheduleGrace();
@@ -673,18 +701,17 @@ export class Daemon {
 
 	async #send(a: Record<string, unknown>): Promise<unknown> {
 		const l = this.#get(a.sessionId);
-		const mode = String(a.mode ?? "prompt");
+		const mode = String(a.mode ?? "prompt") as DeliveryMode;
 		const text = String(a.text);
+		// The run starts (or is joined) when the message is accepted, before omp reports anything.
+		this.#signal(l, { t: "message", mode });
+		const runId = l.run.runId;
 		if (l.ext) {
-			await this.#call(l, {
-				type: "x_deliver",
-				message: text,
-				mode: mode as "prompt" | "steer" | "follow_up" | "aside",
-			});
-			return { delivered: true, mode };
+			await this.#call(l, { type: "x_deliver", message: text, mode });
+			return { delivered: true, mode, runId };
 		}
 		await this.#typeInto(l, text);
-		return { delivered: true, mode: "prompt", routed: "pty" };
+		return { delivered: true, mode: "prompt", routed: "pty", runId };
 	}
 
 	async #control(a: Record<string, unknown>): Promise<unknown> {
@@ -808,6 +835,7 @@ export class Daemon {
 			throw new Error(`answering ${ui.kind} dialogs is not supported; respond in the session window`);
 		}
 		l.pendingUi = l.pendingUi.filter((p) => p !== ui);
+		this.#signal(l, { t: "pending", pending: l.pendingUi });
 		return { answered: true };
 	}
 
@@ -901,6 +929,105 @@ export class Daemon {
 		const l = this.#live.get(sessionId);
 		if (!l) throw new Error(`no live session ${sessionId}`);
 		return l;
+	}
+
+	/** The run view of a live session, or of one that ended (kept so `status` can report `failed`). */
+	#runView(sessionId: unknown): RunView & { sessionId: string } {
+		if (typeof sessionId !== "string") throw new Error("sessionId required");
+		const l = this.#live.get(sessionId);
+		// Fold the clock in first, so the audited state never lags what status reports.
+		if (l) this.#signal(l, { t: "tick" });
+		const facts = l?.run ?? this.#ended.get(sessionId);
+		if (!facts) throw new Error(`no live session ${sessionId}`);
+		return { sessionId, ...view(facts, Date.now()) };
+	}
+
+	/**
+	 * Run state per SPEC §4.2. With `runId`, a reply is returned only if it ends that run; an older run gets a
+	 * superseded note instead. `wait_ms` long-polls until the state is no longer `running`.
+	 */
+	async #status(a: Record<string, unknown>): Promise<unknown> {
+		const wait = Math.min(typeof a.wait_ms === "number" ? a.wait_ms : 0, MAX_WAIT_MS);
+		const want = typeof a.runId === "number" ? a.runId : undefined;
+		const end = Date.now() + wait;
+		for (;;) {
+			const v = this.#runView(a.sessionId);
+			const mismatch = want !== undefined && want !== v.runId;
+			if (mismatch || v.state !== "running" || Date.now() >= end) {
+				if (!mismatch) return v;
+				const { reply: _r, subagentNote: _n, ...rest } = v;
+				const note = want < v.runId ? `run ${want} was superseded by run ${v.runId}` : `run ${want} has not started`;
+				return { ...rest, requestedRunId: want, note };
+			}
+			await Bun.sleep(250);
+		}
+	}
+
+	/** Folds a signal into the session's run, audits each state change, and watches transcripts while a run is open. */
+	#signal(l: Live, sig: RunSignal): void {
+		const now = Date.now();
+		l.run = step(l.run, sig, now);
+		const v = view(l.run, now);
+		if (v.state !== l.runState || (v.stale === true) !== l.runStale) {
+			audit(this.layout.audit, {
+				op: "run_state", sessionId: l.sessionId, runId: v.runId, from: l.runState, state: v.state, signal: sig.t,
+				liveSubagents: v.liveSubagents, ...(v.stale ? { stale: true } : {}), ...(v.failure ? { failure: v.failure } : {}),
+			});
+			l.runState = v.state;
+			l.runStale = v.stale === true;
+		}
+		if (v.state === "completed" || l.run.failure?.kind === "process") this.#unwatch(l);
+		else this.#watch(l);
+	}
+
+	/** fs.watch on the session folder drives scans; the 1 s timer ticks the settle window and scans when watch failed. */
+	#watch(l: Live): void {
+		if (l.watch || this.#stopping) return;
+		const w: RunWatch = { memo: new Map(), mainSize: -1, timer: setInterval(() => (w.watcher ? this.#signal(l, { t: "tick" }) : this.#scan(l)), 1000) };
+		l.watch = w;
+		if (l.sessionFile) {
+			try {
+				w.watcher = fsWatch(dirname(l.sessionFile), { recursive: true }, () => this.#scan(l));
+				w.watcher.on("error", () => {
+					w.watcher?.close();
+					w.watcher = undefined;
+				});
+			} catch {
+				w.watcher = undefined;
+			}
+		}
+		this.#scan(l);
+	}
+
+	#unwatch(l: Live): void {
+		if (!l.watch) return;
+		clearInterval(l.watch.timer);
+		l.watch.watcher?.close();
+		l.watch = undefined;
+	}
+
+	#scan(l: Live): void {
+		const w = l.watch;
+		if (!w) return;
+		const now = Date.now();
+		if (l.sessionFile) {
+			let size = -1;
+			try {
+				size = statSync(l.sessionFile).size;
+			} catch {}
+			const grew = w.mainSize >= 0 && size !== w.mainSize;
+			w.mainSize = size;
+			if (grew) l.run = step(l.run, { t: "activity" }, now);
+		}
+		this.#signal(l, { t: "subagents", subagents: scanSubagents(l.sessionFile, w.memo, now) });
+	}
+
+	/** The session's process is gone for good: fail its run and keep the view for `status`. */
+	#gone(l: Live, message: string): void {
+		this.#signal(l, { t: "process_gone", message });
+		this.#unwatch(l);
+		this.#ended.set(l.sessionId, l.run);
+		if (this.#ended.size > 50) this.#ended.delete(this.#ended.keys().next().value as string);
 	}
 
 	/** Best route for typing and screen reads: wrapper > PTY > tmux. */
@@ -1017,7 +1144,30 @@ export class Daemon {
 }
 
 function newLive(sessionId: string, cwd: string): Live {
-	return { sessionId, cwd, busy: null, pendingUi: [], attached: new Set(), ring: new EventRing(), replies: new Map() };
+	return { sessionId, cwd, busy: null, pendingUi: [], attached: new Set(), ring: new EventRing(), replies: new Map(), run: initialFacts(Date.now()), runState: "completed", runStale: false };
+}
+
+/** The run signal an extension event carries; anything else is plain activity. */
+function runSignalOf(ev: SessionEvent): RunSignal {
+	const o = ev as Record<string, unknown>;
+	switch (ev.type) {
+		case "busy":
+			return { t: "busy", busy: o.busy === true };
+		case "agent_end": {
+			// Intermediate agent_end (isTerminal false) is activity only; the busy event marks the real end.
+			if (o.isTerminal === false) return { t: "activity" };
+			type Msg = { role?: string; stopReason?: string; errorMessage?: string; content?: unknown };
+			const last = ((o.messages as Msg[] | undefined) ?? []).findLast((m) => m.role === "assistant");
+			const text = Array.isArray(last?.content)
+				? (last.content as { type?: string; text?: string }[]).filter((c) => c.type === "text").map((c) => c.text ?? "").join("")
+				: undefined;
+			return { t: "agent_end", text, stopReason: last?.stopReason, errorMessage: last?.errorMessage };
+		}
+		case "auto_retry_end":
+			return o.success === false ? { t: "retry_failed", message: String(o.finalError ?? "retries exhausted") } : { t: "activity" };
+		default:
+			return { t: "activity" };
+	}
 }
 
 interface RestoreEntry {

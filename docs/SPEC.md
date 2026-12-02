@@ -47,7 +47,7 @@ The product is a three-way conversation: Af ↔ Claude (in Claude), Af ↔ omp (
 - Opening a session and listing sessions (needed to have a conversation at all).
 - Opening a session spawns a process and needs no approval; this is a deliberate decision, not a read-only claim. (clarified 2026-12-02)
 
-### 4.2 Session state machine
+### 4.2 Session state machine [done 2026-12-02: src/daemon/run-state.ts (reducer + unit tests), `status` tool, `send` returns runId, `run_state` transitions in the audit log; live E2E test/e2e/run-state.e2e.test.ts covers a background subagent, the parked case and run identity]
 - `running`: the main agent or at least one subagent still has turns to finish.
 - `completed`: the main agent and all subagents have finished all their turns. Only now is omp's reply considered ready. The reply is the main agent's final message, plus a short note of subagent outcomes.
 - `waiting`: omp is blocked on input (plan review, ask dialog, approval). Without this state Claude would wait forever. It carries what is being asked, and Claude replies with `message` or the approved `answer` tool.

@@ -259,6 +259,7 @@ export interface ClientHello {
 export type ClientOp =
 	| "sessions"
 	| "send"
+	| "status"
 	| "control"
 	| "events"
 	| "answer"

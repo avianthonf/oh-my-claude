@@ -1,4 +1,5 @@
-import { readdirSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import type { SubagentObs } from "./run-state.ts";
 import { basename, join } from "node:path";
 
 export interface SubagentFile {
@@ -25,7 +26,68 @@ export function listSubagents(sessionFile: string | undefined): SubagentFile[] {
 	}
 	return names
 		.filter((n) => n.endsWith(".jsonl"))
-		.map((n) => ({ agentId: basename(n, ".jsonl"), path: join(dir, n) }));
+		.map((n) => ({ agentId: basename(n, ".jsonl"), path: join(dir, n) }))
+		.filter((f) => readRange(f.path, 0, 4096).includes('"parentSession"'));
+}
+
+/** Bytes [from, from+len) of a file as text; empty when unreadable. */
+function readRange(path: string, from: number, len: number): string {
+	let fd: number | undefined;
+	try {
+		fd = openSync(path, "r");
+		const buf = Buffer.alloc(len);
+		const n = readSync(fd, buf, 0, len, from);
+		return buf.subarray(0, n).toString("utf8");
+	} catch {
+		return "";
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+
+const TAIL_BYTES = 64 * 1024;
+
+/** Size and growth time last seen per transcript path, kept by the caller between scans. */
+export type ScanMemo = Map<string, { size: number; grewAt: number }>;
+
+/**
+ * One look at every subagent transcript: whether it ended (`session_exit`), whether its last record is a
+ * finished assistant turn (a parked subagent), and when it last grew. A file seen for the first time counts
+ * as grown at its mtime.
+ */
+export function scanSubagents(sessionFile: string | undefined, memo: ScanMemo, now: number): SubagentObs[] {
+	const out: SubagentObs[] = [];
+	for (const f of listSubagents(sessionFile)) {
+		let size: number;
+		let mtime: number;
+		try {
+			const st = statSync(f.path);
+			size = st.size;
+			mtime = st.mtimeMs;
+		} catch {
+			continue;
+		}
+		const prev = memo.get(f.path);
+		const grewAt = !prev ? mtime : prev.size !== size ? now : prev.grewAt;
+		memo.set(f.path, { size, grewAt });
+		const records = readRange(f.path, Math.max(0, size - TAIL_BYTES), TAIL_BYTES)
+			.split("\n")
+			.map((l) => l.trim())
+			.filter(Boolean)
+			.flatMap((l) => {
+				try {
+					return [JSON.parse(l) as { type?: string; customType?: string; message?: { role?: string; stopReason?: string } }];
+				} catch {
+					return [];
+				}
+			});
+		const last = records.at(-1);
+		const lastAssistant = records.findLast((r) => r.type === "message" && r.message?.role === "assistant");
+		const exited = last?.type === "custom" && last.customType === "session_exit";
+		const terminal = last?.type === "message" && last.message?.role === "assistant" && last.message.stopReason !== "toolUse";
+		out.push({ agentId: f.agentId, exited, terminal, stopReason: lastAssistant?.message?.stopReason, grewAt });
+	}
+	return out;
 }
 
 /**

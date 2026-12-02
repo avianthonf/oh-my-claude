@@ -67,7 +67,7 @@ describe.skipIf(!process.env.OMC_E2E)("MCP client over the real HTTP /mcp", () =
 		const { home } = await setupHome();
 		cleanups.push(() => teardown(home));
 		const mcp = await mcpClient(home);
-		expect((await mcp.tools()).sort()).toEqual(["agents", "answer", "control", "events", "exec", "link", "rpc_raw", "send", "sessions"]);
+		expect((await mcp.tools()).sort()).toEqual(["agents", "answer", "control", "events", "exec", "link", "rpc_raw", "send", "sessions", "status"]);
 
 		const cwd = mkdtempSync(join(tmpdir(), "omc-cwd-"));
 		cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));

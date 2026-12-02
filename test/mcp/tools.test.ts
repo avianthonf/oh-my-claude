@@ -76,12 +76,12 @@ async function connect(): Promise<Client> {
 	return client;
 }
 
-test("tools/list returns the nine tools and one call round-trips through the daemon", async () => {
+test("tools/list returns the ten tools and one call round-trips through the daemon", async () => {
 	const client = await connect();
 
 	const { tools } = await client.listTools();
 	expect(tools.map(tool => tool.name).sort()).toEqual(
-		["agents", "answer", "control", "events", "exec", "link", "rpc_raw", "send", "sessions"].sort(),
+		["agents", "answer", "control", "events", "exec", "link", "rpc_raw", "send", "sessions", "status"].sort(),
 	);
 
 	const result = await client.callTool({ name: "sessions", arguments: { chat: "c1", action: "rename", name: "x" } });
@@ -108,7 +108,7 @@ test("tool results carry structuredContent and every tool has annotations", asyn
 		expect(tool.annotations?.openWorldHint).toBe(false);
 	}
 	const readOnly = tools.filter(tool => tool.annotations?.readOnlyHint).map(tool => tool.name).sort();
-	expect(readOnly).toEqual(["events", "link"]);
+	expect(readOnly).toEqual(["events", "link", "status"]);
 
 	const result = await client.callTool({ name: "events", arguments: { chat: "c1", sessionId: "abc123" } });
 	expect(result.structuredContent).toMatchObject({ ok: true, chat: "c1" });

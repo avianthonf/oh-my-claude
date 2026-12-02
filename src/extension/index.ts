@@ -26,6 +26,8 @@ const FORWARDED_EVENTS = [
 	"plan_review_requested",
 	"plan_review_resolved",
 	"mode_changed",
+	// omp's retry loop gave up (success false, finalError): a run fails after omp's own retries.
+	"auto_retry_end",
 ] as const;
 
 /** Choice ids documented in omp://extensions.md ("Plan review lifecycle"), used only when the event carries no option list. */
