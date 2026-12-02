@@ -128,6 +128,8 @@ describe.skipIf(!process.env.OMC_E2E)("MCP client over the real HTTP /mcp", () =
 		cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
 		cleanups.push(() => removeStoredUnder(cwd));
 		const overlay = join(cwd, "collab.yml");
+		// A turn with an obvious next step: the predictor skips trivial exchanges ("Reply with exactly: ok").
+		writeFileSync(join(cwd, "calc.py"), "def add(a, b):\n    return a - b\n");
 		writeFileSync(overlay, "collab:\n  autoStart: view\n");
 		execFileSync("tmux", [
 			"-L", tmuxName, "new-session", "-d", "-s", "live", "-x", "200", "-y", "50",
@@ -145,7 +147,7 @@ describe.skipIf(!process.env.OMC_E2E)("MCP client over the real HTTP /mcp", () =
 
 		// A finished turn leaves omp's suggested next prompt as ghost text in the composer.
 		ok(await mcp.call("control", { sessionId: sid, action: "mode", mode: "plan", modeAction: "exit" }));
-		ok(await mcp.call("send", { sessionId: sid, text: "Reply with exactly: ok", mode: "prompt" }));
+		ok(await mcp.call("send", { sessionId: sid, text: "Read calc.py and tell me in one sentence what bug it has. Do not fix it yet.", mode: "prompt" }));
 		let cursor = 0;
 		for (let busySeen = false, idle = false; !idle; ) {
 			const d = ok<EventsData>(await mcp.call("events", { sessionId: sid, cursor, wait_ms: 20_000 }));
@@ -155,9 +157,18 @@ describe.skipIf(!process.env.OMC_E2E)("MCP client over the real HTTP /mcp", () =
 				if (e.ev.type === "busy" && !e.ev.busy && busySeen) idle = true;
 			}
 		}
-		await Bun.sleep(3000);
-		const screen = ok<string>(await mcp.call("control", { sessionId: sid, action: "screen" }));
-		console.log("screen bottom before command:\n", screen.trimEnd().split("\n").slice(-10).join("\n"));
+		// composer.predictions (default on; one ephemeral call to the session's model, which may answer "skip")
+		// paints the predicted next message as dim ghost text on the empty composer's bottom row, after `╰─`.
+		const composerText = (screen: string): string => {
+			const row = screen.trimEnd().split("\n").findLast((r) => r.trimStart().startsWith("╰─")) ?? "";
+			return row.trimStart().slice("╰─".length).replace(/⇧⇥ to change thinking effort/, "").trim();
+		};
+		let ghost = "";
+		for (const end = Date.now() + 90_000; !ghost && Date.now() < end; await Bun.sleep(1000)) {
+			ghost = composerText(ok<string>(await mcp.call("control", { sessionId: sid, action: "screen" })));
+		}
+		console.log("ghost suggestion:", JSON.stringify(ghost));
+		expect(ghost).not.toBe("");
 
 		const cmd = ok<{ routed: string }>(await mcp.call("control", { sessionId: sid, action: "command", text: "/plan" }));
 		expect(cmd.routed).toBe("multiplexer");

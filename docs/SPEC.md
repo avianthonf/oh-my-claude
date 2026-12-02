@@ -19,7 +19,7 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 1. [todo] Push README (needs Af's yes).
 2. [todo] Turn on `collab.autoStart` so `link` works (needs Af's yes).
 3. [blocked: Af decision] omp uses the Anthropic subscription OAuth (credential 6). That violates Anthropic's third-party terms, so switch to an API key or OpenRouter.
-4. [done 2026-12-02, except ghost text] Re-test the six live-test fixes over a real MCP client on HTTP `/mcp` (test/e2e/mcp-http.e2e.test.ts): plan keep stays bound with planReview native, isIdle false during a turn, every summarized event under 4 KB, link, slash command via the multiplexer, session paging; reconnect in reconnect.e2e. omp drew no ghost suggestion after a turn, so the command-over-ghost case is covered only by a stale composer draft (spawned.e2e).
+4. [done 2026-12-02] Re-test the six live-test fixes over a real MCP client on HTTP `/mcp` (test/e2e/mcp-http.e2e.test.ts): plan keep stays bound with planReview native, isIdle false during a turn, every summarized event under 4 KB, link, slash command typed over a real ghost suggestion (omp `composer.predictions`, default on; the predictor skips trivial turns), session paging; reconnect in reconnect.e2e.
 5. [todo] Test the rest: abort, model switch, subagent list/read/message, takeover, the shim in a real window.
 6. [todo] Claude Code same-machine path (install Claude Code; Af signs in).
 7. [todo] Claude Code remote path (needs a second device).
