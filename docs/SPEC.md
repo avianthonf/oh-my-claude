@@ -20,7 +20,7 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 2. [todo] Turn on `collab.autoStart` so `link` works (needs Af's yes).
 3. [blocked: Af decision] omp uses the Anthropic subscription OAuth (credential 6). That violates Anthropic's third-party terms, so switch to an API key or OpenRouter.
 4. [done 2026-12-02] Re-test the six live-test fixes over a real MCP client on HTTP `/mcp` (test/e2e/mcp-http.e2e.test.ts): plan keep stays bound with planReview native, isIdle false during a turn, every summarized event under 4 KB, link, slash command typed over a real ghost suggestion (omp `composer.predictions`, default on; the predictor skips trivial turns), session paging; reconnect in reconnect.e2e.
-5. [todo] Test the rest: abort, model switch, subagent list/read/message, takeover, the shim in a real window.
+5. [done 2026-12-02 except shim-in-real-window, which needs Af] test/e2e/a3.e2e.test.ts: abort (a running `sleep 60` never writes its file), model switch (get_state shows the new model), subagent list/read/message (message reaches the subagent only via the main agent: `subagents: "viaAgent"`; omp exposes no subagent registry to extensions, so `steer_subagent` is unsupported), takeover (refused for a session with no saved turns, since omp cannot `--restore` it; after one turn the session moves to a daemon PTY and the old window's omp exits). E2E-spawned omp now runs the repo's extension, not the installed plugin copy (`OMC_EXTENSION_ENTRY`); before this, E2Es tested the installed extension.
 6. [todo] Claude Code same-machine path (install Claude Code; Af signs in).
 7. [todo] Claude Code remote path (needs a second device).
 8. [todo] Re-test on omp 19.4.1 before updating (Af's yes to update).
