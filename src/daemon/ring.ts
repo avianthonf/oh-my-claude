@@ -9,7 +9,8 @@ export interface StoredEvent {
 type Obj = Record<string, unknown>;
 
 const RING_CAP = 2000;
-const TEXT_CAP = 2000;
+const TEXT_CAP = 1000;
+const HEAD_CAP = 300;
 const ARG_CAP = 200;
 
 /** Per-session event ring. `seq` is monotonic for the session's lifetime and doubles as the cursor. */
@@ -71,29 +72,53 @@ function textOf(m: unknown): string {
 	return JSON.stringify(m) ?? "";
 }
 
-/** Compact form for `events` detail=summary; null drops the event entirely. */
+/**
+ * Compact form for `events` detail=summary. Keeps user and assistant text, tool calls (name + intent),
+ * tool results (isError + head), and plan/mode/busy changes. Everything else, including turn_end, agent_end
+ * and custom or system messages, is dropped (null).
+ */
 export function summarize(ev: SessionEvent): SessionEvent | null {
 	const o = ev as Obj;
 	switch (ev.type) {
-		case "message_update":
-			return null;
 		case "message_end": {
-			const { message, ...rest } = o;
-			const parts = (message as Obj | undefined)?.content;
-			const calls = Array.isArray(parts)
-				? parts.flatMap((p: Obj) =>
-						p.type === "toolCall" || p.type === "tool_use"
-							? [`${String(p.name)} ${cut(JSON.stringify(p.arguments ?? p.input) ?? "", ARG_CAP)}`]
-							: [],
-					)
-				: [];
-			return { ...rest, type: "message_end", text: cut(textOf(message), TEXT_CAP), ...(calls.length ? { toolCalls: calls } : {}) };
+			const message = o.message as Obj | undefined;
+			if (message?.role === "user") return { type: "message_end", role: "user", text: cut(textOf(message), TEXT_CAP) };
+			if (message?.role === "assistant") {
+				const parts = Array.isArray(message.content) ? (message.content as Obj[]) : [];
+				const calls = parts.flatMap((p) => (p.type === "toolCall" || p.type === "tool_use" ? [toolCall(p)] : []));
+				return {
+					type: "message_end",
+					role: "assistant",
+					text: cut(textOf(message), TEXT_CAP),
+					...(calls.length ? { toolCalls: calls } : {}),
+				};
+			}
+			return null; // toolResult messages are summarized by tool_execution_end
 		}
 		case "tool_execution_start":
-			return { type: ev.type, toolName: o.toolName, args: cut(JSON.stringify(o.args) ?? "", ARG_CAP) };
+			return { type: ev.type, toolName: o.toolName, intent: intentOf(o.args) };
 		case "tool_execution_end":
-			return { type: ev.type, toolName: o.toolName, isError: o.isError === true };
-		default:
+			return { type: ev.type, toolName: o.toolName, isError: o.isError === true, head: cut(textOf(o.result), HEAD_CAP) };
+		case "plan_review_requested": {
+			const { planContent: _planContent, ...rest } = o;
+			return rest as SessionEvent;
+		}
+		case "plan_review_resolved":
+		case "mode_changed":
+		case "busy":
 			return ev;
+		default:
+			return null;
 	}
+}
+
+function toolCall(p: Obj): { name: string; intent?: string } {
+	const intent = intentOf(p.arguments ?? p.input);
+	return { name: String(p.name), ...(intent ? { intent } : {}) };
+}
+
+function intentOf(args: unknown): string | undefined {
+	const a = args as Obj | null | undefined;
+	const s = typeof a?.i === "string" ? a.i : typeof a?.intent === "string" ? a.intent : undefined;
+	return s === undefined ? undefined : cut(s, ARG_CAP);
 }

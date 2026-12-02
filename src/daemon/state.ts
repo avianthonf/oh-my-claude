@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { audit } from "./audit.ts";
 import { Chats, loadPending, persistPending } from "./chats.ts";
 import { collabLink } from "./collab.ts";
-import { BashJobs, resolveInside } from "./exec.ts";
+import { BashJobs, childEnv, resolveInside } from "./exec.ts";
 import { expectThenType, type TypeTarget } from "./expect.ts";
 import { waitLeaseFree } from "./lease.ts";
 import { parseModelRef, resolveOmp } from "./omp.ts";
@@ -12,7 +12,7 @@ import { PtyChild } from "./pty.ts";
 import type { RemoteAdmin } from "../remote/index.ts";
 import { applySettings, type SettingsRequest } from "./settings.ts";
 import { EventRing, summarize } from "./ring.ts";
-import { scanStored } from "./stored.ts";
+import { scanStored, storedPage } from "./stored.ts";
 import { listSubagents, readSubagent } from "./subagents.ts";
 import { TmuxPane } from "./tmux.ts";
 import { WrapTarget } from "./wrap.ts";
@@ -68,22 +68,31 @@ interface Live {
 	pendingUi: PendingUi[];
 	attached: Set<string>;
 	tmuxPane?: string;
+	tmuxSocket?: string;
 	/** Present iff the session runs under `oh-my-claude wrap`; the wrapper PTY is the preferred route. */
 	wrapSock?: string;
 	collabInstanceId?: string;
 	ring: EventRing;
 	ext?: { wire: Wire; spawned: boolean };
 	pty?: PtyChild;
+	/** Spawn token of the PTY this session runs under; survives omp restarts (new pid) inside the same PTY. */
+	spawnToken?: string;
 	replies: Map<string, Deferred<ExtRes>>;
 }
 
 const SPAWN_TIMEOUT_MS = 30_000;
+/** How long a spawned session stays bound after its omp disconnects, so a restarted omp (same session id) can reattach. */
+const REATTACH_WINDOW_MS = 15_000;
 /** Extension entry loaded into every daemon-spawned omp so it connects back to the daemon. */
 const EXTENSION_ENTRY = fileURLToPath(new URL("../extension/index.ts", import.meta.url));
 const CALL_TIMEOUT_MS = 60_000;
 const ANSWER_TIMEOUT_MS = 10_000;
-/** Prompt glyph at the end of a line of the rendered screen. */
-const PROMPT_RE = /[>❯›]\s*$/m;
+/** omp's composer box bottom border. An empty composer draws no prompt glyph, so the box marks readiness. */
+const PROMPT_RE = /╰─/;
+/** Ctrl-U: omp's `editor.deleteToLineStart`, clears any text left in the composer before typing. */
+const CLEAR_LINE = "\x15";
+/** Errors quote at most this many trailing screen lines. */
+const ERROR_SCREEN_LINES = 20;
 
 /** The extension does not implement this operation; the caller may fall back to another route. */
 export class Unsupported extends Error {}
@@ -134,11 +143,24 @@ export class Daemon {
 
 	// ─── extension connections ──────────────────────────────────────────────
 
+	#liveBySpawnToken(token: string): Live | undefined {
+		for (const l of this.#live.values()) if (l.spawnToken === token) return l;
+		return undefined;
+	}
+
 	/** Registers an extension hello. Returns the chats currently attached to the session. */
 	attachExt(h: HelloFrame, wire: Wire): string[] {
-		const spawn = h.spawnedBy ? this.#spawns.get(h.spawnedBy) : undefined;
-		if (h.spawnedBy) this.#spawns.delete(h.spawnedBy);
+		const pending = h.spawnedBy ? this.#spawns.get(h.spawnedBy) : undefined;
+		if (pending) this.#spawns.delete(h.spawnedBy as string);
 		let l = this.#live.get(h.sessionId);
+		// A restarted omp (new pid, same PTY and spawn token) may announce a different session id: rebind the live session.
+		const owner = h.spawnedBy && !pending ? this.#liveBySpawnToken(h.spawnedBy) : undefined;
+		if (!l && owner) {
+			this.#live.delete(owner.sessionId);
+			owner.sessionId = h.sessionId;
+			this.#live.set(h.sessionId, owner);
+			l = owner;
+		}
 		if (!l) {
 			l = newLive(h.sessionId, h.cwd);
 			this.#live.set(h.sessionId, l);
@@ -148,12 +170,14 @@ export class Daemon {
 		l.title = h.title;
 		l.pid = h.pid;
 		l.tmuxPane = h.tmuxPane;
+		l.tmuxSocket = h.tmuxSocket;
 		l.wrapSock = h.wrapSock;
-		l.ext = { wire, spawned: spawn !== undefined };
-		if (spawn) {
-			l.pty = spawn.pty;
-			spawn.bound.resolve(h.sessionId);
-			if (spawn.plan) this.#call(l, { type: "x_mode_set", mode: "plan", action: "enter" }).catch(() => {});
+		l.ext = { wire, spawned: pending !== undefined || l.pty !== undefined };
+		if (pending) {
+			l.pty = pending.pty;
+			l.spawnToken = h.spawnedBy;
+			pending.bound.resolve(h.sessionId);
+			if (pending.plan) this.#call(l, { type: "x_mode_set", mode: "plan", action: "enter" }).catch(() => {});
 		}
 		this.#cancel();
 		return [...l.attached];
@@ -167,10 +191,23 @@ export class Daemon {
 		for (const p of l.replies.values()) p.reject(new Error("extension disconnected"));
 		l.replies.clear();
 		if (!l.pty) {
-			this.#live.delete(sessionId);
-			this.#notifyAttached(l, `session ${sessionId} disconnected`);
+			if (l.spawnToken) this.#expireAfterWindow(l);
+			else {
+				this.#live.delete(sessionId);
+				this.#notifyAttached(l, `session ${sessionId} disconnected`);
+			}
 		}
 		this.#scheduleGrace();
+	}
+
+	/** A spawned session whose omp exited may come back under the same session id; drop it only if it stays gone. */
+	#expireAfterWindow(l: Live): void {
+		setTimeout(() => {
+			if (this.#live.get(l.sessionId) !== l || l.ext || l.pty) return;
+			this.#live.delete(l.sessionId);
+			this.#notifyAttached(l, `session ${l.sessionId} disconnected`);
+			this.#scheduleGrace();
+		}, REATTACH_WINDOW_MS);
 	}
 
 	onExtFrame(sessionId: string, f: ExtToDaemon): void {
@@ -215,16 +252,16 @@ export class Daemon {
 					choices: (o.choices as PlanOption[] | undefined) ?? [],
 					tiers: o.tiers as unknown[] | undefined,
 				});
-				this.#notifyAttached(l, `plan review ${String(o.reviewId)} pending; answer with the answer op`);
+				this.#notifyAttached(l, `plan review ${String(o.reviewId)} pending; answer with the answer op`, String(o.reviewId));
 				return;
 			case "plan_review_resolved":
-				l.pendingUi = l.pendingUi.filter((p) => p.requestId !== String(o.reviewId));
+				this.#resolveRequest(l, String(o.reviewId));
 				return;
 			case "tool_execution_start":
 				if (o.toolName === "ask") this.#openAsk(l, String(o.toolCallId));
 				return;
 			case "tool_execution_end":
-				if (o.toolName === "ask") l.pendingUi = l.pendingUi.filter((p) => p.requestId !== String(o.toolCallId));
+				if (o.toolName === "ask") this.#resolveRequest(l, String(o.toolCallId));
 				return;
 			case "busy":
 				l.busy = o.busy === true;
@@ -234,11 +271,17 @@ export class Daemon {
 		}
 	}
 
+	/** A plan review or ask dialog is no longer pending: forget it and retract its notices from every inbox. */
+	#resolveRequest(l: Live, requestId: string): void {
+		l.pendingUi = l.pendingUi.filter((p) => p.requestId !== requestId);
+		this.chats.dropRequest(l.sessionId, requestId);
+	}
+
 	/** An `ask` tool is on screen: capture the screen so the answer can be checked against it before typing. */
 	#openAsk(l: Live, requestId: string): void {
 		const ui = { requestId, kind: "screen_prompt" as const, screen: "" };
 		l.pendingUi.push(ui);
-		this.#notifyAttached(l, `ask dialog ${requestId} pending; answer with the answer op`);
+		this.#notifyAttached(l, `ask dialog ${requestId} pending; answer with the answer op`, requestId);
 		this.#screen(l).then(
 			(s) => {
 				ui.screen = s;
@@ -367,7 +410,7 @@ export class Daemon {
 	async #sessions(chat: string, a: Record<string, unknown>): Promise<unknown> {
 		switch (a.action) {
 			case "list":
-				return this.#list();
+				return this.#list(a);
 			case "open":
 				return this.#open(chat, a);
 			case "attach": {
@@ -398,25 +441,26 @@ export class Daemon {
 		}
 	}
 
-	async #list(): Promise<SessionInfo[]> {
-		const live = [...this.#live.values()].map((l) => this.#info(l));
-		const ids = new Set(this.#live.keys());
-		const stored = (await scanStored())
-			.filter((s) => !ids.has(s.sessionId))
-			.map(
-				(s): SessionInfo => ({
-					sessionId: s.sessionId,
-					sessionFile: s.sessionFile,
-					cwd: s.cwd,
-					title: s.title,
-					kind: "stored",
-					busy: null,
-					pendingUi: [],
-					attachedChats: [],
-					capabilities: this.#caps(undefined),
-				}),
-			);
-		return [...live, ...stored];
+	/** Live sessions plus one page of stored sessions (default 10). Live sessions are listed on the first page only. */
+	async #list(a: Record<string, unknown>): Promise<{ sessions: SessionInfo[]; nextCursor?: number }> {
+		const limit = typeof a.limit === "number" ? a.limit : 10;
+		const cursor = typeof a.cursor === "number" ? a.cursor : 0;
+		const live = cursor === 0 ? [...this.#live.values()].map((l) => this.#info(l)) : [];
+		const page = await storedPage({ limit, cursor, exclude: new Set(this.#live.keys()) });
+		const stored = page.items.map(
+			(s): SessionInfo => ({
+				sessionId: s.sessionId,
+				sessionFile: s.sessionFile,
+				cwd: s.cwd,
+				title: s.title,
+				kind: "stored",
+				busy: null,
+				pendingUi: [],
+				attachedChats: [],
+				capabilities: this.#caps(undefined),
+			}),
+		);
+		return { sessions: [...live, ...stored], ...(page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {}) };
 	}
 
 	async #open(chat: string, a: Record<string, unknown>): Promise<unknown> {
@@ -588,8 +632,11 @@ export class Daemon {
 	async #typeInto(l: Live, text: string): Promise<void> {
 		const target = this.#target(l);
 		if (!target) throw new Error("session has no wrapper, PTY or tmux pane to type into");
-		const r = await expectThenType(target, PROMPT_RE, text, ANSWER_TIMEOUT_MS);
-		if (!r.ok) throw new Error(`prompt not ready; screen:\n${r.screen}`);
+		const read = (t: TypeTarget) => (t.inputScreen ? t.inputScreen() : t.screen());
+		const r = await expectThenType(target, PROMPT_RE, `${CLEAR_LINE}${text}`, ANSWER_TIMEOUT_MS, true, read);
+		if (r.ok) return;
+		const tail = (await target.screen()).split("\n").slice(-ERROR_SCREEN_LINES).join("\n");
+		throw new Error(`prompt not ready; screen (last ${ERROR_SCREEN_LINES} lines):\n${tail}`);
 	}
 
 	async #screen(l: Live): Promise<string> {
@@ -633,7 +680,7 @@ export class Daemon {
 			const last = ui.screen.split("\n").map((s) => s.trim()).filter(Boolean).pop();
 			if (!last) throw new Error("ask dialog screen was not captured; answer in the session window");
 			const r = await expectThenType(target, new RegExp(escapeRe(last)), value, ANSWER_TIMEOUT_MS, false);
-			if (!r.ok) throw new Error(`ask dialog is no longer on screen; nothing typed. screen:\n${r.screen}`);
+			if (!r.ok) throw new Error(`ask dialog is no longer on screen; nothing typed. screen (last ${ERROR_SCREEN_LINES} lines):\n${r.screen.split("\n").slice(-ERROR_SCREEN_LINES).join("\n")}`);
 		} else {
 			throw new Error(`answering ${ui.kind} dialogs is not supported; respond in the session window`);
 		}
@@ -737,7 +784,7 @@ export class Daemon {
 	#target(l: Live): TypeTarget | undefined {
 		if (l.wrapSock) return new WrapTarget(l.wrapSock);
 		if (l.pty) return l.pty;
-		if (l.tmuxPane) return new TmuxPane(l.tmuxPane);
+		if (l.tmuxPane) return new TmuxPane(l.tmuxPane, l.tmuxSocket);
 		return undefined;
 	}
 	/** Injects the remote runtime; the `remote` op delegates to it. */
@@ -759,8 +806,8 @@ export class Daemon {
 		audit(this.layout.audit, entry);
 	}
 
-	#notifyAttached(l: Live, text: string): void {
-		for (const c of l.attached) this.chats.notify(c, { from: "daemon", sessionId: l.sessionId, text });
+	#notifyAttached(l: Live, text: string, requestId?: string): void {
+		for (const c of l.attached) this.chats.notify(c, { from: "daemon", sessionId: l.sessionId, text, requestId });
 	}
 
 	#notifyChanged(l: Live): void {
@@ -848,12 +895,6 @@ export class Daemon {
 
 function newLive(sessionId: string, cwd: string): Live {
 	return { sessionId, cwd, busy: null, pendingUi: [], attached: new Set(), ring: new EventRing(), replies: new Map() };
-}
-
-function childEnv(): Record<string, string> {
-	const env: Record<string, string> = {};
-	for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
-	return env;
 }
 
 function escapeRe(s: string): string {

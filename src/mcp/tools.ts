@@ -41,7 +41,7 @@ const tools: ToolDef[] = [
 		op: "sessions",
 		description: [
 			"Find and manage omp sessions. Start here.",
-			"- list: every live, spawned and stored session with busy, pendingUi, attachedChats and capabilities. Call it first in a conversation.",
+			"- list {limit?, cursor?}: live sessions plus the 10 most recent stored ones. Pass nextCursor back as cursor for older stored sessions; limit (1-100) sets the page size. Call it first in a conversation.",
 			"- open {cwd, resume?, model?, plan=true}: start a new omp in any folder. It starts in plan mode unless plan=false.",
 			"- attach/detach: join or leave a session. Any session-scoped call attaches implicitly.",
 			"- takeover: convert a live window you can't fully control into a daemon-managed one (only when idle with an empty queue). Afterwards use link {access:control} to give the human a window.",
@@ -56,6 +56,8 @@ const tools: ToolDef[] = [
 			resume: z.string().optional(),
 			model: z.string().optional().describe('"provider/modelId"; split on the first "/".'),
 			plan: z.boolean().optional(),
+			limit: z.number().int().min(1).max(100).optional().describe("Stored sessions per page for list; default 10."),
+			cursor: z.number().int().nonnegative().optional().describe("nextCursor from a previous list call."),
 			name: z.string().optional().describe("Required for rename."),
 		},
 		annotations: annotate("Sessions", { destructive: true }),
@@ -261,8 +263,9 @@ function isSessionRecord(value: unknown): value is { sessionId: string } {
 async function resolveSessionId(call: CallFn, chat: string, given: string, carried: InboxItem[]): Promise<string | { error: string }> {
 	const list = await call(chat, "sessions", { action: "list" });
 	carried.push(...list.inbox);
-	if (!list.ok || !Array.isArray(list.data)) return given;
-	const ids = list.data.flatMap(session => (isSessionRecord(session) ? [session.sessionId] : []));
+	const sessions = (list.data as { sessions?: unknown } | undefined)?.sessions;
+	if (!list.ok || !Array.isArray(sessions)) return given;
+	const ids = sessions.flatMap(session => (isSessionRecord(session) ? [session.sessionId] : []));
 	if (ids.includes(given)) return given;
 	const matches = ids.filter(id => id.startsWith(given));
 	if (matches.length === 0) return given;

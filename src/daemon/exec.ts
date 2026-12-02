@@ -10,9 +10,19 @@ export interface RunResult {
 	stderr: string;
 }
 
+/**
+ * Environment for every child the daemon spawns. The daemon may itself run under omp's embedded Bun
+ * (`BUN_BE_BUN=1`); a child `omp collab ...` inheriting it would act as bun and fail with "Script not found".
+ */
+export function childEnv(base: Record<string, string | undefined> = process.env): Record<string, string> {
+	const env: Record<string, string> = {};
+	for (const [k, v] of Object.entries(base)) if (v !== undefined && k !== "BUN_BE_BUN") env[k] = v;
+	return env;
+}
+
 /** Runs a command to completion and captures its output. Rejects only if the binary cannot be spawned. */
 export async function run(argv: string[]): Promise<RunResult> {
-	const p = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" });
+	const p = Bun.spawn(argv, { env: childEnv(), stdout: "pipe", stderr: "pipe" });
 	const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
 	return { code: await p.exited, stdout, stderr };
 }
@@ -50,7 +60,7 @@ class Job {
 
 	constructor(sessionId: string, command: string, cwd: string) {
 		this.sessionId = sessionId;
-		this.proc = Bun.spawn(["sh", "-c", command], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+		this.proc = Bun.spawn(["sh", "-c", command], { cwd, env: childEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
 		this.done = Promise.all([
 			this.pump(this.proc.stdout, "stdout"),
 			this.pump(this.proc.stderr, "stderr"),

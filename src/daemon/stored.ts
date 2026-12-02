@@ -45,6 +45,20 @@ export async function scanStored(limit = 50, root = join(homedir(), ".omp", "age
 	return out;
 }
 
+export interface StoredPage {
+	items: StoredSession[];
+	nextCursor?: number;
+}
+
+/** One page of stored sessions, newest first, skipping `exclude`. `cursor` is the offset into that filtered list. */
+export async function storedPage(opts: { limit: number; cursor: number; exclude?: ReadonlySet<string>; root?: string }): Promise<StoredPage> {
+	const end = opts.cursor + opts.limit;
+	const scanned = await scanStored(end + 1 + (opts.exclude?.size ?? 0), opts.root);
+	const all = scanned.filter((s) => !opts.exclude?.has(s.sessionId));
+	const items = all.slice(opts.cursor, end);
+	return all.length > end ? { items, nextCursor: end } : { items };
+}
+
 async function readHeader(file: string): Promise<{ sessionId: string; cwd: string; title?: string } | null> {
 	const head = await Bun.file(file).slice(0, HEADER_BYTES).text();
 	let title: string | undefined;

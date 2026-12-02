@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BashJobs, resolveInside } from "../../src/daemon/exec.ts";
+import { BashJobs, childEnv, resolveInside, run } from "../../src/daemon/exec.ts";
 
 const roots: string[] = [];
 function makeRoot(): string {
@@ -71,5 +71,23 @@ describe("BashJobs", () => {
 		const r = await jobs.run("s1", makeRoot(), "sleep 0.5", 50);
 		expect(() => jobs.fetch("other", r.jobId as string)).toThrow("no job");
 		jobs.killAll();
+	});
+});
+
+describe("childEnv", () => {
+	test("drops BUN_BE_BUN so an omp child runs as omp, not as its embedded Bun", () => {
+		const env = childEnv({ BUN_BE_BUN: "1", PATH: "/usr/bin", GONE: undefined });
+		expect(env).toEqual({ PATH: "/usr/bin" });
+	});
+	test("a command run by the daemon never sees BUN_BE_BUN, even when the daemon has it", async () => {
+		const saved = process.env.BUN_BE_BUN;
+		process.env.BUN_BE_BUN = "1";
+		try {
+			const r = await run(["/bin/sh", "-c", 'printf "%s" "${BUN_BE_BUN:-unset}"']);
+			expect(r).toMatchObject({ code: 0, stdout: "unset" });
+		} finally {
+			if (saved === undefined) delete process.env.BUN_BE_BUN;
+			else process.env.BUN_BE_BUN = saved;
+		}
 	});
 });

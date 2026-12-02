@@ -1,9 +1,10 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DaemonClient } from "../../src/mcp/daemon-client.ts";
 import { type Envelope, type PendingUi, paths } from "../../src/protocol.ts";
+import { scanStored } from "../../src/daemon/stored.ts";
 
 export const REPO = join(import.meta.dir, "..", "..");
 
@@ -89,4 +90,19 @@ export function teardown(home: string, tmuxName?: string): void {
 			// exited
 		}
 	}
+}
+/**
+ * Deletes stored omp sessions whose cwd is one of `dirs` or inside it. e2e runs spawn real omp sessions,
+ * which write to the real ~/.omp store, so each test removes its own. Call before the dirs are removed.
+ */
+export async function removeStoredUnder(...dirs: string[]): Promise<number> {
+	const prefixes = dirs.flatMap((d) => (existsSync(d) ? [d, realpathSync(d)] : [d]));
+	let removed = 0;
+	for (const s of await scanStored(Number.POSITIVE_INFINITY)) {
+		if (prefixes.some((p) => s.cwd === p || s.cwd.startsWith(`${p}/`))) {
+			rmSync(s.sessionFile, { force: true });
+			removed++;
+		}
+	}
+	return removed;
 }

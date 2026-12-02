@@ -182,6 +182,8 @@ export interface HelloFrame {
 	/** Present iff spawned by the daemon (value of $OMC_SPAWN_TOKEN). */
 	spawnedBy?: string;
 	tmuxPane?: string;
+	/** tmux server socket path (first field of `$TMUX`); the daemon must query the same server as `tmuxPane`. */
+	tmuxSocket?: string;
 	/** Present iff omp runs under `oh-my-claude wrap` (value of $OMC_WRAP_SOCK). Preferred over tmux. */
 	wrapSock?: string;
 	/** Extension-reachable capability reach (daemon may upgrade via multiplexer/pty). */
@@ -280,6 +282,8 @@ export interface InboxItem {
 	at: string;
 	from: "omp" | "daemon";
 	sessionId?: string;
+	/** Set on notices about a dialog or plan review; dropped from every inbox once that request resolves. */
+	requestId?: string;
 	text: string;
 }
 

@@ -316,3 +316,21 @@ describe("grace shutdown vs remote", () => {
 		expect(exited).toBe(true);
 	});
 });
+
+describe("plan review notices", () => {
+	test("a resolved plan review is retracted from every chat's inbox", async () => {
+		const root = newRoot();
+		const layout = paths(root);
+		mkdirSync(layout.root, { recursive: true });
+		const daemon = new Daemon(layout, 60_000);
+		daemon.attachExt(hello("s1", "/"), { send() {} });
+		await daemon.handle({ t: "call", id: "a1", chat: "chatA", op: "sessions", args: { action: "attach", sessionId: "s1" } });
+		await daemon.handle({ t: "call", id: "a2", chat: "chatB", op: "sessions", args: { action: "attach", sessionId: "s1" } });
+		daemon.onExtFrame("s1", { t: "evt", seq: 1, ev: { type: "plan_review_requested", reviewId: "r1" } });
+		expect(daemon.chats.pending().filter((i) => i.requestId === "r1").map((i) => i.chat).sort()).toEqual(["chatA", "chatB"]);
+
+		daemon.onExtFrame("s1", { t: "evt", seq: 2, ev: { type: "plan_review_resolved", reviewId: "r1" } });
+		expect(daemon.chats.pending().filter((i) => i.requestId === "r1")).toEqual([]);
+		await daemon.shutdown();
+	});
+});

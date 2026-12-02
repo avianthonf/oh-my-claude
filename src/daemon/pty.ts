@@ -1,4 +1,4 @@
-import { Terminal } from "@xterm/headless";
+import { Terminal, type IBufferCell } from "@xterm/headless";
 import type { Subprocess } from "bun";
 import type { TypeTarget } from "./expect.ts";
 
@@ -49,8 +49,24 @@ export class PtyChild implements TypeTarget {
 		const buf = this.#term.buffer.active;
 		const lines: string[] = [];
 		for (let y = 0; y < buf.length; y++) lines.push(buf.getLine(y)?.translateToString(true) ?? "");
-		while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-		return lines.join("\n");
+		return trimBlankRows(lines).join("\n");
+	}
+
+	/** Visible buffer without inline suggestions (dim or grey cells), which are not typed input. */
+	async inputScreen(): Promise<string> {
+		await this.#writes;
+		const buf = this.#term.buffer.active;
+		const lines: string[] = [];
+		for (let y = 0; y < buf.length; y++) {
+			const line = buf.getLine(y);
+			let text = "";
+			for (let x = 0; line && x < line.length; x++) {
+				const cell = line.getCell(x);
+				if (cell && !isSuggestion(cell)) text += cell.getChars() || " ";
+			}
+			lines.push(text.trimEnd());
+		}
+		return trimBlankRows(lines).join("\n");
 	}
 
 	async type(text: string, enter: boolean): Promise<void> {
@@ -77,4 +93,15 @@ async function settles(p: Promise<unknown>, ms: number): Promise<boolean> {
 	const ok = await Promise.race([p.then(() => true), promise]);
 	clearTimeout(timer);
 	return ok;
+}
+
+/** Omp draws its inline suggestion dimmed or in grey; neither is text the user typed. */
+function isSuggestion(cell: IBufferCell): boolean {
+	if (cell.isDim()) return true;
+	return cell.isFgPalette() && cell.getFgColor() === 8;
+}
+
+function trimBlankRows(lines: string[]): string[] {
+	while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+	return lines;
 }

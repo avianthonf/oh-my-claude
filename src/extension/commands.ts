@@ -96,7 +96,7 @@ export async function readSessionEntries(file: string): Promise<unknown[]> {
 	return cur.entries;
 }
 
-export async function executeCommand(input: Command | RawCommand, pi: OmpPi, ctx: OmpCtx): Promise<CommandResult> {
+export async function executeCommand(input: Command | RawCommand, pi: OmpPi, ctx: OmpCtx, agentBusy: () => boolean): Promise<CommandResult> {
 	// The Command union keeps a catch-all `{ type: string }` member that hides field types; narrow to the known variants.
 	const cmd = input as Extract<Command, { type: KnownType }>;
 	try {
@@ -126,7 +126,7 @@ export async function executeCommand(input: Command | RawCommand, pi: OmpPi, ctx
 				return {
 					success: true,
 					data: {
-						isIdle: ctx.isIdle(),
+						isIdle: !agentBusy(),
 						hasPendingMessages: ctx.hasPendingMessages(),
 						mode: ctx.mode,
 						cwd: ctx.cwd,

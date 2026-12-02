@@ -35,6 +35,17 @@ describe("expectThenType", () => {
 	});
 });
 
+describe("PtyChild.inputScreen", () => {
+	test("drops a dim inline suggestion so an empty composer reads as an empty prompt", async () => {
+		const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "/" };
+		const child = new PtyChild(["/bin/sh", "-c", "printf '\\342\\235\\257 \\033[2mGood. Restore the PEP 8\\033[0m'; read x"], { cwd: "/tmp", env });
+		children.push(child);
+		await waitForScreen(child, /Restore the PEP 8/);
+		expect(await child.screen()).toContain("Restore the PEP 8");
+		expect((await child.inputScreen()).split("\n").pop()).toBe("❯");
+	});
+});
+
 /** Polls the screen until it matches; the PTY output arrives asynchronously after typing. */
 async function waitForScreen(child: PtyChild, re: RegExp): Promise<string> {
 	for (;;) {

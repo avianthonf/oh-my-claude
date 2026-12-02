@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LineDecoder, encode, type ExtToDaemon } from "../../src/protocol.ts";
+import { executeCommand } from "../../src/extension/commands.ts";
 import ohMyClaudeExtension from "../../src/extension/index.ts";
 import type { OmpCtx, OmpPi } from "../../src/extension/omp-types.ts";
 
@@ -132,4 +133,21 @@ test("plan_review_requested normalizes options to choices and planFilePath to pl
 		evt = frames.slice(before).find((f) => f.t === "evt");
 	}
 	expect(evt).toMatchObject({ ev: { type: "plan_review_requested", reviewId: "r1", planPath: "/tmp/plan.md", choices: [{ id: "execute", label: "Approve and execute" }, { id: "refine", label: "Refine plan", disabled: true }] } });
+});
+
+test("get_state reports isIdle from the tracked agent busy state, not ctx.isIdle()", async () => {
+	const pi = { sendUserMessage() {}, registerTool() {}, on() {} } as unknown as OmpPi;
+	const ctx = {
+		cwd: dir,
+		mode: "rpc",
+		isIdle: () => true,
+		hasPendingMessages: () => false,
+		sessionManager: { getSessionId: () => "sess-busy", getSessionFile: () => undefined },
+	} as unknown as OmpCtx;
+	let busy = true;
+	const busyState = await executeCommand({ type: "get_state" } as never, pi, ctx, () => busy);
+	expect(busyState).toMatchObject({ success: true, data: { isIdle: false } });
+	busy = false;
+	const idleState = await executeCommand({ type: "get_state" } as never, pi, ctx, () => busy);
+	expect(idleState).toMatchObject({ success: true, data: { isIdle: true } });
 });

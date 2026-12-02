@@ -59,8 +59,8 @@ describe.skipIf(!process.env.OMC_E2E)("omp launched through the shim is wrapped 
 				// 3. The extension's hello reaches the daemon with the wrapper as the control route.
 				const live = await poll(
 					async () => {
-						const list = data<SessionInfo[]>(await client.call(chat, "sessions", { action: "list" }));
-						return list.find(
+						const list = data<{ sessions: SessionInfo[] }>(await client.call(chat, "sessions", { action: "list" }));
+						return list.sessions.find(
 							(s) => s.kind === "live" && s.capabilities.screen === "wrapper" && s.capabilities.runCommand === "wrapper",
 						);
 					},

@@ -44,6 +44,15 @@ export class Chats {
 		q.push(item);
 		this.#inbox.set(chat, q);
 	}
+
+	/** Removes notices about a resolved request from every chat's inbox. */
+	dropRequest(sessionId: string, requestId: string): void {
+		for (const [chat, items] of this.#inbox) {
+			const kept = items.filter((i) => !(i.sessionId === sessionId && i.requestId === requestId));
+			if (kept.length === 0) this.#inbox.delete(chat);
+			else this.#inbox.set(chat, kept);
+		}
+	}
 }
 
 export function persistPending(path: string, items: PendingItem[]): void {

@@ -122,6 +122,8 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 	const hello = (): HelloFrame | undefined => {
 		if (!ctx) return undefined;
 		const tmuxPane = process.env.TMUX_PANE;
+		// `$TMUX` is "<socket path>,<server pid>,<session index>"; a -L/-S server is not the default one.
+		const tmuxSocket = process.env.TMUX?.split(",")[0] || undefined;
 		const wrapSock = process.env.OMC_WRAP_SOCK || undefined;
 		// Wrapper > multiplexer > unsupported, per the capability ladder in protocol.ts.
 		const controlReach: Capabilities["screen"] = wrapSock ? "wrapper" : tmuxPane ? "multiplexer" : "unsupported";
@@ -145,6 +147,7 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 			cwd: ctx.cwd,
 			spawnedBy: process.env[SPAWN_TOKEN_ENV] || undefined,
 			tmuxPane,
+			tmuxSocket,
 			wrapSock,
 			reach,
 		};
@@ -173,7 +176,7 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 				return;
 			case "cmd": {
 				const active = ctx;
-				void executeCommand(frame.cmd, pi, active).then((result) => {
+				void executeCommand(frame.cmd, pi, active, () => busy).then((result) => {
 					send(result.success ? { t: "res", id: frame.id, success: true, data: result.data } : { t: "res", id: frame.id, ...result });
 				});
 				return;

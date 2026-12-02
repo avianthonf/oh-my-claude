@@ -28,7 +28,7 @@ let received: Frame[] = [];
 
 /** Fake daemon: `sessions list` returns SESSIONS, `events` returns a cursor of 7, anything else echoes its args. */
 function respond(frame: Frame): unknown {
-	if (frame.op === "sessions" && frame.args?.action === "list") return SESSIONS;
+	if (frame.op === "sessions" && frame.args?.action === "list") return { sessions: SESSIONS };
 	if (frame.op === "events") return { sessionId: frame.args?.sessionId, cursor: 7, events: [], pendingUi: [] };
 	return { op: frame.op, args: frame.args };
 }

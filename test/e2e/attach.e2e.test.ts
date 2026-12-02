@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Envelope, type SessionInfo } from "../../src/protocol.ts";
-import { data, readIfExists, REPO, setupHome, teardown } from "./helpers.ts";
+import { data, readIfExists, REPO, removeStoredUnder, setupHome, teardown } from "./helpers.ts";
 
-const cleanups: (() => void)[] = [];
-afterEach(() => {
-	for (const c of cleanups.splice(0)) c();
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+	for (const c of cleanups.splice(0)) await c();
 });
 
 /** Async poll: resolves once `probe` returns a value, or fails at the deadline. */
@@ -32,6 +32,10 @@ describe.skipIf(!process.env.OMC_E2E)("two chats on one live tmux session", () =
 		const tmuxName = `omc-e2e-attach-${process.pid}`;
 		cleanups.push(() => teardown(home, tmuxName));
 		const cwd = mkdtempSync(join(tmpdir(), "omc-live-"));
+		cleanups.push(async () => {
+			await removeStoredUnder(cwd);
+			rmSync(cwd, { recursive: true, force: true });
+		});
 
 		execFileSync("tmux", [
 			"-L", tmuxName, "new-session", "-d", "-s", "live", "-x", "200", "-y", "50",
@@ -40,8 +44,8 @@ describe.skipIf(!process.env.OMC_E2E)("two chats on one live tmux session", () =
 
 		const live = await poll(
 			async () => {
-				const list = data<SessionInfo[]>(await client.call("chatA", "sessions", { action: "list" }));
-				return list.find((s) => s.kind === "live" && s.sessionFile);
+				const list = data<{ sessions: SessionInfo[] }>(await client.call("chatA", "sessions", { action: "list" }));
+				return list.sessions.find((s) => s.kind === "live" && s.sessionFile);
 			},
 			120_000,
 			"a live session with a session file",
