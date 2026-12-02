@@ -55,14 +55,14 @@ function configView(cfg: RemoteConfig, status: SidecarStatus): Record<string, un
 export function startRemote(opts: { root: string; daemon: RemoteHost; now?: () => number; store?: OAuthStore }): Remote {
 	const layout = paths(opts.root);
 	const now = opts.now ?? Date.now;
-	const store = opts.store ?? defaultStore(layout.root);
+	const store = opts.store ?? defaultStore(layout.state);
 	const limiter = new AlertLimiter(ALERT_INTERVAL_MS);
 	const { daemon } = opts;
 
 	const call: CallFn = (chat, op, args) => daemon.handle({ t: "call", id: randomUUID(), chat, op, args });
 	const handler = createHandler({
 		store,
-		cfg: () => readRemote(layout.root),
+		cfg: () => readRemote(layout.state),
 		base: () => (sidecar.status().state === "ready" ? sidecar.status().url : undefined),
 		call,
 		notify: text => daemon.notifyAll(text),
@@ -80,7 +80,7 @@ export function startRemote(opts: { root: string; daemon: RemoteHost; now?: () =
 	const sidecar = new Sidecar({
 		bin: () => process.env.OMC_TSNET_BIN ?? join(layout.binDir, "omc-tsnet"),
 		args: () => {
-			const cfg = readRemote(layout.root);
+			const cfg = readRemote(layout.state);
 			return ["--state", layout.tsnetDir, "--hostname", cfg.hostname, "--upstream", layout.http];
 		},
 		onChange: status => {
@@ -94,7 +94,7 @@ export function startRemote(opts: { root: string; daemon: RemoteHost; now?: () =
 
 	let running = false;
 	const reconcile = (): void => {
-		const enabled = readRemote(layout.root).enabled;
+		const enabled = readRemote(layout.state).enabled;
 		if (enabled && !running) {
 			mkdirSync(layout.tsnetDir, { recursive: true, mode: 0o700 });
 			running = true;
@@ -109,24 +109,24 @@ export function startRemote(opts: { root: string; daemon: RemoteHost; now?: () =
 	timer.unref();
 
 	const setEnabled = (enabled: boolean): void => {
-		const cfg = readRemote(layout.root);
+		const cfg = readRemote(layout.state);
 		cfg.enabled = enabled;
-		writeRemote(layout.root, cfg);
+		writeRemote(layout.state, cfg);
 		reconcile();
 	};
 
 	const admin = async (args: Record<string, unknown>): Promise<unknown> => {
 		const action = String(args.action ?? "");
-		const cfg = readRemote(layout.root);
+		const cfg = readRemote(layout.state);
 		switch (action) {
 			case "status":
 				return configView(cfg, sidecar.status());
 			case "enable":
 				setEnabled(true);
-				return configView(readRemote(layout.root), sidecar.status());
+				return configView(readRemote(layout.state), sidecar.status());
 			case "disable":
 				setEnabled(false);
-				return configView(readRemote(layout.root), sidecar.status());
+				return configView(readRemote(layout.state), sidecar.status());
 			case "pair": {
 				const { code, expiresAt } = createPairing(store, now());
 				return { code, expiresAt: new Date(expiresAt).toISOString(), ttlMs: PAIR_TTL_MS };
@@ -135,16 +135,16 @@ export function startRemote(opts: { root: string; daemon: RemoteHost; now?: () =
 				const cidr = String(args.cidr ?? "");
 				if (!validCidr(cidr)) throw new Error(`invalid CIDR: ${cidr}`);
 				if (!cfg.allow.includes(cidr)) cfg.allow.push(cidr);
-				writeRemote(layout.root, cfg);
+				writeRemote(layout.state, cfg);
 				return { allow: cfg.allow };
 			}
 			case "token":
-				return { token: issueTailnetToken(layout.root) };
+				return { token: issueTailnetToken(layout.state) };
 			case "revoke": {
 				if (args.all !== true) throw new Error("revoke requires all: true");
 				const revoked = revokeAll(store);
 				cfg.tailnetBearerHash = undefined;
-				writeRemote(layout.root, cfg);
+				writeRemote(layout.state, cfg);
 				return { revoked };
 			}
 			default:

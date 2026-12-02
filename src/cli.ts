@@ -8,7 +8,7 @@ const USAGE = `usage: oh-my-claude <command>
   remote <sub>         setup|enable|disable|status|pair|allow <cidr>|token|revoke --all
   daemon               run the session daemon in the foreground
   wrap <cmd> [args]    run <cmd> on a PTY that exposes screen/type over OMC_WRAP_SOCK
-  install-shim [--dir] write an omp shim that runs omp under wrap in interactive shells
+  install-shim [--dir] write the omp shim and the oh-my-claude launcher (both to ~/.local/bin by default)
   install-claude-code  print the command that registers this server with Claude Code
 `;
 
@@ -53,9 +53,13 @@ switch (command) {
 	case "install-shim": {
 		// Lazy: keeps the shim writer out of every other subcommand's startup path.
 		const { installShim } = await import("./wrap/shim.ts");
+		const { installLauncher } = await import("./wrap/launcher.ts");
 		const i = process.argv.indexOf("--dir");
-		const { target, dir, onPath } = installShim(i >= 0 ? process.argv[i + 1] : undefined);
+		const dirArg = i >= 0 ? process.argv[i + 1] : undefined;
+		const { target, dir, onPath } = installShim(dirArg);
+		const launcher = installLauncher(dirArg);
 		console.log(`installed ${target}`);
+		console.log(`installed ${launcher.target}`);
 		console.log(`alias for this shell (optional): alias omp='${target}'`);
 		if (!onPath) console.log(`add to PATH before the real omp: export PATH="${dir}:$PATH"`);
 		break;

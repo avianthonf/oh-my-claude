@@ -17,9 +17,18 @@ export const PROTOCOL_VERSION = 1;
 
 // ─── Filesystem layout ────────────────────────────────────────────────────────
 
-export function paths(root = process.env.OMC_HOME ?? join(homedir(), ".omp", "run", "oh-my-claude")) {
+export const DEFAULT_RUN_ROOT = join(homedir(), ".omp", "run", "oh-my-claude");
+export const DEFAULT_STATE_ROOT = join(homedir(), ".omp", "oh-my-claude");
+
+/**
+ * Runtime root (sockets, locks, pending inbox, bin); `OMC_HOME` overrides it.
+ * Durable state (tsnet/, remote.json, oauth.json) lives under `stateRoot(root)`.
+ */
+export function paths(root = process.env.OMC_HOME ?? DEFAULT_RUN_ROOT) {
+	const state = stateRoot(root);
 	return {
 		root,
+		state,
 		socket: join(root, "daemon.sock"),
 		lock: join(root, "daemon.lock"),
 		sessions: join(root, "sessions.json"),
@@ -27,10 +36,20 @@ export function paths(root = process.env.OMC_HOME ?? join(homedir(), ".omp", "ru
 		audit: join(root, "audit.jsonl"),
 		secrets: join(root, "secrets.json"),
 		http: join(root, "http.sock"),
-		remote: join(root, "remote.json"),
-		tsnetDir: join(root, "tsnet"),
 		binDir: join(root, "bin"),
+		remote: join(state, "remote.json"),
+		tsnetDir: join(state, "tsnet"),
+		oauth: join(state, "oauth.json"),
 	};
+}
+
+/**
+ * Durable state root. `OMC_STATE` wins; a non-default runtime root (tests, `OMC_HOME`) keeps its state
+ * under `<root>/state` so it stays isolated from the user's `~/.omp/oh-my-claude`.
+ */
+export function stateRoot(root: string = process.env.OMC_HOME ?? DEFAULT_RUN_ROOT): string {
+	if (process.env.OMC_STATE) return process.env.OMC_STATE;
+	return root === DEFAULT_RUN_ROOT ? DEFAULT_STATE_ROOT : join(root, "state");
 }
 
 /** Daemon waits this long after the last live (non-spawned) extension disconnects before shutting down. */

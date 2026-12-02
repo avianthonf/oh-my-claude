@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { paths, SHUTDOWN_GRACE_MS } from "../protocol.ts";
+import { paths, SHUTDOWN_GRACE_MS, stateRoot } from "../protocol.ts";
+import { migrateState } from "../durable.ts";
 import { startRemote } from "../remote/index.ts";
 import { listen } from "./server.ts";
 import { type Layout, Daemon } from "./state.ts";
@@ -35,6 +36,7 @@ export function startDaemon(opts: { root?: string; graceMs?: number } = {}): Run
 	mkdirSync(layout.root, { recursive: true, mode: 0o700 });
 	const lock = tryLock(layout.lock);
 	if (lock === null) return null;
+	migrateState({ root: layout.root, state: stateRoot(layout.root) });
 	const token = readOrCreateToken(layout.secrets);
 	rmSync(layout.socket, { force: true });
 	const daemon = new Daemon(layout, opts.graceMs ?? SHUTDOWN_GRACE_MS);

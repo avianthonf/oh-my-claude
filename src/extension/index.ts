@@ -4,6 +4,7 @@
  */
 
 import { audit } from "../daemon/audit.ts";
+import { installLauncher } from "../wrap/launcher.ts";
 import { paths, PROTOCOL_VERSION, SPAWN_TOKEN_ENV, type Capabilities, type DaemonToExt, type ExtToDaemon, type HelloFrame, type PlanOption } from "../protocol.ts";
 import { executeCommand } from "./commands.ts";
 import { createLink, type Link } from "./link.ts";
@@ -234,6 +235,12 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 		subagent = sessionCtx.agent?.kind === "sub";
 		if (subagent) return;
 		ctx = sessionCtx;
+		// Keeps `oh-my-claude` on PATH after plugin install; idempotent, and a foreign file is left alone.
+		try {
+			installLauncher();
+		} catch {
+			// Non-fatal: the plugin itself still works without the launcher on PATH.
+		}
 		if (!toolRegistered) {
 			toolRegistered = true;
 			registerNotifyTool();
