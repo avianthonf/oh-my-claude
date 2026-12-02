@@ -167,6 +167,7 @@ export class Daemon {
 		const spawned = [...this.#live.values()].filter((l) => l.pty);
 		// busy === null (extension gone) cannot become idle; only a known-busy turn blocks the restart.
 		if (spawned.some((l) => l.busy === true)) return;
+		for (const l of spawned) if (l.busy === null) audit(this.layout.audit, { op: "drain_skip_unknown", sessionId: l.sessionId });
 		const restore: RestoreEntry[] = spawned.map((l) => ({
 			sessionId: l.sessionId,
 			cwd: l.cwd,
@@ -174,7 +175,7 @@ export class Daemon {
 			planReview: l.pendingUi.some((p) => p.kind === "plan_review"),
 		}));
 		writeFileSync(this.layout.restore, `${JSON.stringify(restore)}\n`, { mode: 0o600 });
-		audit(this.layout.audit, { op: "drain_exit", restore: restore.map((r) => r.sessionId), states: [...this.#live.values()].map((l) => [l.sessionId, !!l.pty, l.busy]) });
+		audit(this.layout.audit, { op: "drain_exit", restore: restore.map((r) => r.sessionId) });
 		void this.shutdown();
 	}
 

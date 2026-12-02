@@ -10,6 +10,8 @@ const USAGE = `usage: oh-my-claude <command>
   wrap <cmd> [args]    run <cmd> on a PTY that exposes screen/type over OMC_WRAP_SOCK
   install-shim [--dir] write the omp shim and the oh-my-claude launcher (both to ~/.local/bin by default)
   install-claude-code  print the command that registers this server with Claude Code
+  dev install-stable [<commit>]
+                       install the plugin from a committed revision (frozen worktree; default HEAD)
 `;
 
 const [command] = process.argv.slice(2);
@@ -71,6 +73,17 @@ switch (command) {
 		console.log(`installed ${launcher.target}`);
 		console.log(`alias for this shell (optional): alias omp='${target}'`);
 		if (!onPath) console.log(`add to PATH before the real omp: export PATH="${dir}:$PATH"`);
+		break;
+	}
+	case "dev": {
+		if (process.argv[3] !== "install-stable") {
+			process.stderr.write("usage: oh-my-claude dev install-stable [<commit>]\n");
+			process.exit(2);
+		}
+		const { installStable } = await import("./dev/install-stable.ts");
+		const repo = new URL("..", import.meta.url).pathname;
+		const r = installStable(repo, process.argv[4]);
+		console.log(`installed ${r.commit} from ${r.dir} (code hash ${r.hash})`);
 		break;
 	}
 	default:

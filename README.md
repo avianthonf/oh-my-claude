@@ -148,6 +148,16 @@ Other commands: `oh-my-claude remote enable|disable|status`, `oh-my-claude remot
 
 ## Maintainer
 
+### Installing your own build
+
+Install the plugin from a committed revision, never from the working tree, so half-written edits never go live:
+
+```sh
+oh-my-claude dev install-stable [<commit>]   # default HEAD
+```
+
+This checks the commit out, detached, in a git worktree at `~/.omp/oh-my-claude/stable`, installs its dependencies, and runs `omp plugin install` on it. To update, run the tests, then run the command again with the newer commit. Running omp sessions pick up the new code via the daemon's update drain.
+
 Release signing uses minisign. Never let an agent generate the key.
 
 1. Generate the key pair locally (on your machine, not in CI or by an agent):
