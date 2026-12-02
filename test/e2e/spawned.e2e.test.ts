@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DaemonClient } from "../../src/mcp/daemon-client.ts";
 import { type Envelope, type SessionInfo } from "../../src/protocol.ts";
-import { data, REPO, setupHome, teardown } from "./helpers.ts";
+import { data, REPO, setupHome, teardown, installReaper } from "./helpers.ts";
+
+installReaper();
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {

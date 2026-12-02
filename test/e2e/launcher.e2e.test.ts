@@ -3,7 +3,9 @@ import { chmodSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installLauncher } from "../../src/wrap/launcher.ts";
-import { teardown } from "./helpers.ts";
+import { teardown, installReaper, trackHome } from "./helpers.ts";
+
+installReaper();
 
 /** Runs `cmd` with the given env; `stdin` is written then closed. */
 async function run(cmd: string[], env: Record<string, string>, stdin?: string) {
@@ -27,6 +29,7 @@ describe.skipIf(!process.env.OMC_E2E)("oh-my-claude launcher on a clean PATH", (
 		const home = mkdtempSync(join(tmpdir(), "omc-launch-home-"));
 		const tmpbin = mkdtempSync(join(tmpdir(), "omc-launch-bin-"));
 		const omcHome = join(home, "run");
+		trackHome(omcHome);
 		try {
 			// Only the real omp (via symlink) is visible besides the system dirs.
 			symlinkSync(realpathSync(realOmp!), join(tmpbin, "omp"));

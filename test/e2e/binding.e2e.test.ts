@@ -6,7 +6,9 @@ import { childEnv } from "../../src/daemon/exec.ts";
 import { resolveOmp } from "../../src/daemon/omp.ts";
 import { PtyChild } from "../../src/daemon/pty.ts";
 import { paths } from "../../src/protocol.ts";
-import { data, readIfExists, removeStoredUnder, setupHome, teardown } from "./helpers.ts";
+import { data, readIfExists, removeStoredUnder, setupHome, teardown, installReaper } from "./helpers.ts";
+
+installReaper();
 
 const EXTENSION = join(import.meta.dir, "..", "..", "src", "extension", "index.ts");
 const cleanups: (() => Promise<void> | void)[] = [];

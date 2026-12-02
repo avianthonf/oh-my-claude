@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { data, readIfExists, setupHome, teardown, waitUi } from "./helpers.ts";
+import { data, readIfExists, setupHome, teardown, waitUi, installReaper } from "./helpers.ts";
+
+installReaper();
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {

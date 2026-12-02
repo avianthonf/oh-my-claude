@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type SessionInfo } from "../../src/protocol.ts";
 import { installShim } from "../../src/wrap/shim.ts";
-import { data, REPO, setupHome, teardown } from "./helpers.ts";
+import { data, REPO, setupHome, teardown, installReaper } from "./helpers.ts";
+
+installReaper();
 
 /** Async poll: resolves once `probe` returns a value, or fails at the deadline. */
 async function poll<T>(probe: () => Promise<T | undefined>, deadlineMs: number, what: string): Promise<T> {

@@ -8,7 +8,9 @@ import { resolveOmp } from "../../src/daemon/omp.ts";
 import { PtyChild } from "../../src/daemon/pty.ts";
 import { DaemonClient } from "../../src/mcp/daemon-client.ts";
 import { paths } from "../../src/protocol.ts";
-import { REPO, data, readIfExists, removeStoredUnder, teardown } from "./helpers.ts";
+import { REPO, data, readIfExists, removeStoredUnder, teardown, installReaper, trackHome, trackPid } from "./helpers.ts";
+
+installReaper();
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -47,12 +49,14 @@ describe.skipIf(!process.env.OMC_E2E)("plugin update", () => {
 		symlinkSync(join(REPO, "node_modules"), join(plugin, "node_modules"));
 
 		const home = mkdtempSync(join(tmpdir(), "omc-e2e-"));
+		trackHome(home);
 		cleanups.push(() => teardown(home));
 		const daemon = spawn(process.execPath, [join(plugin, "src", "daemon", "main.ts")], {
 			detached: true,
 			stdio: "ignore",
 			env: { ...process.env, OMC_HOME: home },
 		});
+		trackPid(daemon.pid);
 		daemon.unref();
 		while (!existsSync(paths(home).secrets)) await Bun.sleep(100);
 		const client = new DaemonClient(home);

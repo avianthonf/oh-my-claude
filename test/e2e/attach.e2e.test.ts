@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Envelope, type SessionInfo } from "../../src/protocol.ts";
-import { data, readIfExists, REPO, removeStoredUnder, setupHome, teardown } from "./helpers.ts";
+import { data, readIfExists, REPO, removeStoredUnder, setupHome, teardown, installReaper } from "./helpers.ts";
+
+installReaper();
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
