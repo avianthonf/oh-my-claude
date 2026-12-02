@@ -83,6 +83,14 @@ export const trackAsk = (open: Map<string, unknown>, name: string, event: unknow
 };
 
 export default function ohMyClaudeExtension(pi: OmpPi): void {
+	// omp initializes each extension factory once at `omp plugin install` (validation) and on every load,
+	// so this puts `oh-my-claude` on PATH right after install. Idempotent; a foreign file is left alone.
+	try {
+		// bun test sets NODE_ENV=test; unit tests must not write the user's ~/.local/bin.
+		if (process.env.NODE_ENV !== "test") installLauncher();
+	} catch {
+		// Non-fatal: the plugin itself still works without the launcher on PATH.
+	}
 	let ctx: OmpCtx | undefined;
 	let seq = 0;
 	let busy = false;
@@ -235,12 +243,6 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 		subagent = sessionCtx.agent?.kind === "sub";
 		if (subagent) return;
 		ctx = sessionCtx;
-		// Keeps `oh-my-claude` on PATH after plugin install; idempotent, and a foreign file is left alone.
-		try {
-			installLauncher();
-		} catch {
-			// Non-fatal: the plugin itself still works without the launcher on PATH.
-		}
 		if (!toolRegistered) {
 			toolRegistered = true;
 			registerNotifyTool();

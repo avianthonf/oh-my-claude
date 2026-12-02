@@ -111,7 +111,7 @@ export async function runRemoteMcp(opts: RemoteMcpOptions): Promise<number> {
 		log(`oh-my-claude mcp --remote: env var ${opts.tokenEnv} is not set`);
 		return 2;
 	}
-	const bin = sidecarPath(paths().root, env);
+	const bin = sidecarPath(paths().state, env);
 	const stateDir = mkdtempSync(join(tmpdir(), "omc-"));
 	let handle: ClientHandle | undefined;
 	try {

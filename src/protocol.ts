@@ -36,7 +36,7 @@ export function paths(root = process.env.OMC_HOME ?? DEFAULT_RUN_ROOT) {
 		audit: join(root, "audit.jsonl"),
 		secrets: join(root, "secrets.json"),
 		http: join(root, "http.sock"),
-		binDir: join(root, "bin"),
+		binDir: join(state, "bin"),
 		remote: join(state, "remote.json"),
 		tsnetDir: join(state, "tsnet"),
 		oauth: join(state, "oauth.json"),

@@ -1,7 +1,8 @@
+import { existsSync } from "node:fs";
 import { DaemonClient } from "../mcp/daemon-client.ts";
 import { paths } from "../protocol.ts";
 import { type SidecarError, connectorURL, fixLinesFor } from "./fixes.ts";
-import { installSidecar } from "./install.ts";
+import { installSidecar, sidecarPath } from "./install.ts";
 
 /** Sidecar state as the daemon reports it through the `remote` control op. */
 export interface RemoteStatus {
@@ -47,7 +48,7 @@ export function defaultDeps(version: string, print: (line: string) => void = con
 		if (!env.ok) throw new Error(env.error ?? `remote ${action} failed`);
 		return env.data;
 	};
-	return { call, print, root: paths().root, version };
+	return { call, print, root: paths().state, version };
 }
 
 function printStatus(s: RemoteStatus, print: (line: string) => void): void {
@@ -79,6 +80,7 @@ function reportSidecar(s: RemoteStatus, print: (line: string) => void, printed: 
 export async function setup(deps: Deps): Promise<number> {
 	const env = deps.env ?? process.env;
 	if (env.OMC_TSNET_BIN) deps.print(`using OMC_TSNET_BIN=${env.OMC_TSNET_BIN}`);
+	else if (!deps.install && existsSync(sidecarPath(deps.root, {}))) deps.print(`using installed sidecar: ${sidecarPath(deps.root, {})}`);
 	else {
 		const install = deps.install ?? ((o) => installSidecar(o));
 		const bin = await install({ root: deps.root, version: deps.version });
