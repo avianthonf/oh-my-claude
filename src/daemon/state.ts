@@ -254,7 +254,11 @@ export class Daemon {
 	#scheduleGrace(): void {
 		if (this.#stopping || this.#liveCount() > 0 || this.#spawns.size > 0) return;
 		this.#cancel();
-		const t = setTimeout(() => void this.shutdown(), this.graceMs);
+		const t = setTimeout(() => {
+			// Remote enabled: the sidecar's tsnet login lives in this process, so re-arm instead of exiting.
+			if (this.#remote?.keepAlive()) this.#scheduleGrace();
+			else void this.shutdown();
+		}, this.graceMs);
 		this.#cancelGrace = () => clearTimeout(t);
 	}
 
@@ -728,6 +732,7 @@ export class Daemon {
 	/** Injects the remote runtime; the `remote` op delegates to it. */
 	attachRemote(remote: RemoteAdmin): void {
 		this.#remote = remote;
+		this.#scheduleGrace();
 	}
 
 	/** Operator notice to every live omp session and every chat attached to one. */

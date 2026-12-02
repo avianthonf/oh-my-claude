@@ -31,6 +31,11 @@ func runServe(args []string) error {
 	if *state == "" || *hostname == "" || *upstream == "" {
 		return errors.New("serve: --state, --hostname and --upstream are required")
 	}
+	lock, err := acquireStateLock(*state)
+	if err != nil {
+		return lockFailed(err)
+	}
+	defer lock.Close()
 
 	rep := newReporter(os.Stdout)
 	ctx, cancel := context.WithCancel(context.Background())

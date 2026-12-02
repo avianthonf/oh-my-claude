@@ -8,6 +8,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -32,6 +33,9 @@ func main() {
 		err = fmt.Errorf("unknown mode %q", os.Args[1])
 	}
 	if err != nil {
+		if errors.Is(err, errAlreadyRunning) {
+			os.Exit(exitAlreadyRunning)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

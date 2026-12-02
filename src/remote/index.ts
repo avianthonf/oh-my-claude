@@ -23,6 +23,8 @@ export interface RemoteHost {
 /** The daemon's view of the remote runtime: the `remote` op delegates here. */
 export interface RemoteAdmin {
 	action(args: Record<string, unknown>): Promise<unknown>;
+	/** True while remote is enabled; the daemon must not shut down, since the sidecar's login lives in it. */
+	keepAlive(): boolean;
 }
 
 export interface Remote extends RemoteAdmin {
@@ -79,6 +81,7 @@ export function startRemote(opts: { root: string; daemon: RemoteHost; now?: () =
 	let lastState: string | undefined;
 	const sidecar = new Sidecar({
 		bin: () => process.env.OMC_TSNET_BIN ?? join(layout.binDir, "omc-tsnet"),
+		logPath: join(layout.root, "sidecar.log"),
 		args: () => {
 			const cfg = readRemote(layout.state);
 			return ["--state", layout.tsnetDir, "--hostname", cfg.hostname, "--upstream", layout.http];
@@ -153,6 +156,7 @@ export function startRemote(opts: { root: string; daemon: RemoteHost; now?: () =
 	};
 
 	return {
+		keepAlive: () => readRemote(layout.state).enabled,
 		action: admin,
 		stop(): void {
 			clearInterval(timer);

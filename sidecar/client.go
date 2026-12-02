@@ -38,6 +38,11 @@ func runClient(args []string) error {
 		defer os.RemoveAll(dir)
 		stateDir = dir
 	}
+	lock, err := acquireStateLock(stateDir)
+	if err != nil {
+		return lockFailed(err)
+	}
+	defer lock.Close()
 
 	suffix := make([]byte, 4)
 	if _, err := rand.Read(suffix); err != nil {

@@ -1,6 +1,6 @@
 /** Sidecar status events the CLI renders (contract: `{"event":"error","code",...}` on the sidecar's stdout). */
 export interface SidecarError {
-	code: "https_disabled" | "funnel_not_allowed" | "other";
+	code: "https_disabled" | "funnel_not_allowed" | "already_running" | "other";
 	message: string;
 	fixURL?: string;
 }

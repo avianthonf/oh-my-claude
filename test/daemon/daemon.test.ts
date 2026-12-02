@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { type Running, readOrCreateToken, startDaemon } from "../../src/daemon/main.ts";
 import { Daemon } from "../../src/daemon/state.ts";
+import { defaultRemote, writeRemote } from "../../src/remote/config.ts";
 import {
 	type ClientFrame,
 	encode,
@@ -202,5 +204,54 @@ describe("large frames", () => {
 		expect(data.events[0]?.ev.message?.content[0]?.text === big).toBe(true);
 		ext.end();
 		cli.end();
+	});
+});
+
+describe("grace shutdown vs remote", () => {
+	const saved = process.env.OMC_TSNET_BIN;
+	afterEach(() => {
+		if (saved === undefined) delete process.env.OMC_TSNET_BIN;
+		else process.env.OMC_TSNET_BIN = saved;
+	});
+
+	/** Fake omc-tsnet: logs each spawn, reports needs_login, then stays alive until stdin closes. */
+	function fakeSidecar(root: string): string {
+		const spawnLog = join(root, "spawns.log");
+		const bin = join(root, "fake-omc-tsnet");
+		writeFileSync(
+			bin,
+			`#!/bin/sh\necho spawn >> '${spawnLog}'\necho '{"event":"needs_login","authURL":"https://login.example/a"}'\ncat >/dev/null\n`,
+		);
+		chmodSync(bin, 0o755);
+		process.env.OMC_TSNET_BIN = bin;
+		return spawnLog;
+	}
+
+	test("enabled remote keeps the daemon alive past grace and spawns the sidecar once", async () => {
+		const root = mkdtempSync("/tmp/omc-");
+		roots.push(root);
+		const spawnLog = fakeSidecar(root);
+		mkdirSync(paths(root).state, { recursive: true, mode: 0o700 });
+		writeRemote(paths(root).state, { ...defaultRemote(), enabled: true });
+		const r = startDaemon({ root, graceMs: 5 });
+		if (!r) throw new Error("daemon did not start");
+		running.push(r);
+		let exited = false;
+		void r.done.then(() => (exited = true));
+		// Real timers on purpose: wait for the spawn, then let several grace periods pass with the daemon still running.
+		while (!existsSync(spawnLog)) await Bun.sleep(5);
+		await Bun.sleep(100);
+		expect(exited).toBe(false);
+		expect(readFileSync(spawnLog, "utf8").trim().split("\n")).toEqual(["spawn"]);
+	});
+
+	test("disabled remote still shuts the daemon down after grace", async () => {
+		const root = mkdtempSync("/tmp/omc-");
+		roots.push(root);
+		const spawnLog = fakeSidecar(root);
+		const r = startDaemon({ root, graceMs: 0 });
+		if (!r) throw new Error("daemon did not start");
+		await r.done;
+		expect(() => readFileSync(spawnLog, "utf8")).toThrow();
 	});
 });

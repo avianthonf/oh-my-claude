@@ -57,13 +57,25 @@ function printStatus(s: RemoteStatus, print: (line: string) => void): void {
 	if (s.sidecar.url) print(`connector: ${connectorURL(s.sidecar.url)}`);
 }
 
+/** Setup-time progress: the last sign-in URL shown and whether the waiting line was printed. */
+export interface SignInView {
+	url?: string;
+	waiting: boolean;
+}
+
 /** Prints the outcome of a sidecar state; returns true once it is terminal (ready or error). */
-function reportSidecar(s: RemoteStatus, print: (line: string) => void, printed: Set<string>): boolean {
+function reportSidecar(s: RemoteStatus, print: (line: string) => void, view: SignInView, tty: boolean): boolean {
 	const { state, authURL, error } = s.sidecar;
-	if (state === "needs_login" && authURL && !printed.has(authURL)) {
-		printed.add(authURL);
-		print(`log in to Tailscale to continue: ${authURL}`);
+	if (state === "needs_login" && authURL && authURL !== view.url) {
+		if (tty && view.url) process.stdout.write("\r\x1b[K");
+		view.url = authURL;
+		print(`sign in: ${authURL}`);
 	}
+	if (state === "needs_login" && !view.waiting) {
+		view.waiting = true;
+		print("waiting for you to sign in…");
+	}
+
 	if (state === "error") {
 		if (error) for (const line of fixLinesFor(error)) print(line);
 		else print("sidecar failed; run `oh-my-claude remote status`");
@@ -88,10 +100,11 @@ export async function setup(deps: Deps): Promise<number> {
 	}
 	const sleep = deps.sleep ?? Bun.sleep;
 	const deadline = Date.now() + (deps.setupTimeoutMs ?? SETUP_TIMEOUT_MS);
-	const printed = new Set<string>();
+	const view: SignInView = { waiting: false };
+	const tty = Boolean(process.stdout.isTTY);
 	let status = (await deps.call("enable")) as RemoteStatus;
 	for (;;) {
-		if (reportSidecar(status, deps.print, printed)) break;
+		if (reportSidecar(status, deps.print, view, tty)) break;
 		if (Date.now() >= deadline) {
 			deps.print("timed out waiting for the sidecar; run `oh-my-claude remote status`");
 			return 1;

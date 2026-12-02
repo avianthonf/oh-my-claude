@@ -58,8 +58,26 @@ test("setup prints login URL, then the connector URL on ready", async () => {
 	});
 	expect(code).toBe(0);
 	expect(calls).toEqual(["enable", "status"]);
-	expect(out).toContain("log in to Tailscale to continue: https://login.example/a");
+	expect(out).toContain("sign in: https://login.example/a");
 	expect(out.join("\n")).toContain("https://oh-my-claude.tail1.ts.net/mcp");
+});
+
+test("setup prints the sign-in URL once across repeated polls", async () => {
+	const out: string[] = [];
+	const needs = status({ state: "needs_login", authURL: "https://login.example/a" });
+	const { call, calls } = fakeCall([needs, needs, needs, status({ state: "ready", url: "https://h.t.ts.net" })]);
+	const code = await setup({
+		call,
+		print: l => out.push(l),
+		root: "/r",
+		version: "9.9.9",
+		env: { OMC_TSNET_BIN: "/dev/null" },
+		sleep: async () => {},
+	});
+	expect(code).toBe(0);
+	expect(calls.filter(c => c === "status").length).toBe(3);
+	expect(out.filter(l => l === "sign in: https://login.example/a").length).toBe(1);
+	expect(out.filter(l => l === "waiting for you to sign in…").length).toBe(1);
 });
 
 test("setup installs the sidecar unless OMC_TSNET_BIN is set", async () => {
