@@ -3,7 +3,9 @@ import { runStdio } from "./mcp/stdio.ts";
 
 const USAGE = `usage: oh-my-claude <command>
 
-  mcp                  run the MCP server over stdio
+  mcp [--remote NAME [--token-env VAR]]
+                       run the MCP server over stdio (--remote: proxy to a remote server)
+  remote <sub>         setup|enable|disable|status|pair|allow <cidr>|token|revoke --all
   daemon               run the session daemon in the foreground
   wrap <cmd> [args]    run <cmd> on a PTY that exposes screen/type over OMC_WRAP_SOCK
   install-shim [--dir] write an omp shim that runs omp under wrap in interactive shells
@@ -13,9 +15,28 @@ const USAGE = `usage: oh-my-claude <command>
 const [command] = process.argv.slice(2);
 
 switch (command) {
-	case "mcp":
-		await runStdio();
-		break;
+	case "mcp": {
+		const i = process.argv.indexOf("--remote");
+		if (i < 0) {
+			await runStdio();
+			break;
+		}
+		// Lazy: the remote proxy and its sidecar plumbing are only needed for --remote.
+		const { runRemoteMcp } = await import("./remote-cli/mcp-remote.ts");
+		const t = process.argv.indexOf("--token-env");
+		const remote = process.argv[i + 1] ?? "";
+		if (!remote || remote.startsWith("--")) {
+			process.stderr.write("usage: oh-my-claude mcp --remote NAME [--token-env VAR]\n");
+			process.exit(2);
+		}
+		process.exit(await runRemoteMcp({ remote, tokenEnv: t >= 0 ? (process.argv[t + 1] ?? "OMC_TOKEN") : "OMC_TOKEN" }));
+	}
+	case "remote": {
+		// Lazy: setup downloads and verifies the sidecar; nothing else needs that code.
+		const { runRemote, defaultDeps } = await import("./remote-cli/commands.ts");
+		const { version } = (await Bun.file(new URL("../package.json", import.meta.url)).json()) as { version: string };
+		process.exit(await runRemote(process.argv.slice(3), defaultDeps(version)));
+	}
 	case "daemon":
 		// Lazy: importing the daemon starts it, so only the `daemon` subcommand may load it.
 		await import("./daemon/main.ts");
