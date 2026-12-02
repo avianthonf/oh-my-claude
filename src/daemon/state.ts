@@ -31,6 +31,7 @@ import {
 	type PendingUi,
 	type Reach,
 	SPAWN_TOKEN_ENV,
+	EXTENSION_ENTRY_ENV,
 	type SessionEvent,
 	type SessionInfo,
 } from "../protocol.ts";
@@ -584,7 +585,9 @@ export class Daemon {
 		if (l.pty) throw new Error("session is already daemon-spawned");
 		if (!l.ext) throw new Error("session extension not connected");
 		const { sessionId: id, cwd } = l;
-		if (l.busy !== false) {
+		// A session that has not run a turn since connecting has no busy event yet (null): ask the session.
+		const idle = l.busy === false || (l.busy === null && JSON.stringify(await this.#call(l, { type: "get_state" })).includes('"isIdle":true'));
+		if (!idle) {
 			try {
 				await this.#call(l, { type: "abort_and_restore_queue" });
 			} catch (e) {
@@ -623,7 +626,7 @@ export class Daemon {
 		const token = randomUUID();
 		this.#cancel(); // a pending spawn keeps the daemon up until the child connects or fails
 		const bound = Promise.withResolvers<string>();
-		const pty = new PtyChild([this.#ompBin(), "-e", EXTENSION_ENTRY, ...args], { cwd, env: { ...childEnv(), [SPAWN_TOKEN_ENV]: token } });
+		const pty = new PtyChild([this.#ompBin(), "-e", EXTENSION_ENTRY, ...args], { cwd, env: { ...childEnv(), [SPAWN_TOKEN_ENV]: token, [EXTENSION_ENTRY_ENV]: EXTENSION_ENTRY } });
 		this.#spawns.set(token, { pty, bound });
 		pty.exited.then(() => this.#onPtyExit(pty));
 		audit(this.layout.audit, { op: "pty_spawn", pid: pty.pid, token });

@@ -86,7 +86,7 @@ describe.skipIf(!process.env.OMC_E2E)("plugin update", () => {
 		if (!omp) throw new Error("omp not on PATH");
 		const updater = new PtyChild([omp, "--no-extensions", "-e", join(plugin, "src", "extension", "index.ts")], {
 			cwd,
-			env: { ...childEnv(), OMC_HOME: home, NODE_ENV: "test" },
+			env: { ...childEnv(), OMC_HOME: home, NODE_ENV: "test", OMC_EXTENSION_ENTRY: join(plugin, "src", "extension", "index.ts") },
 		});
 		cleanups.push(() => updater.stop());
 		await waitAudit(home, (a) => a.op === "drain_start", 60_000);

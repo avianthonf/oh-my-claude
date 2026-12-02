@@ -60,6 +60,8 @@ export const SHUTDOWN_GRACE_MS = 10_000;
 export const MAX_WAIT_MS = 45_000;
 /** Env var a daemon-spawned child carries; its extension echoes it in `hello.spawnedBy`. */
 export const SPAWN_TOKEN_ENV = "OMC_SPAWN_TOKEN";
+/** Env var naming the extension file a daemon-spawned omp must run; other loaded copies stay inert. */
+export const EXTENSION_ENTRY_ENV = "OMC_EXTENSION_ENTRY";
 
 // ─── Capabilities (reported per session, on every MCP result) ────────────────
 

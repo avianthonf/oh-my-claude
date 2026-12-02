@@ -147,8 +147,12 @@ export async function executeCommand(input: Command | RawCommand, pi: OmpPi, ctx
 				return { success: true, data: { entries: entries.slice(at + 1) } };
 			}
 			case "set_model":
-				if (!pi.setModel) return unsupported("setModel is not exposed by this omp build");
-				pi.setModel(`${cmd.provider}/${cmd.modelId}`);
+				if (!pi.setModel || !ctx.modelRegistry) return unsupported("setModel is not exposed by this omp build");
+				{
+					const model = ctx.modelRegistry.find(cmd.provider, cmd.modelId);
+					if (!model) return fail(`unknown model ${cmd.provider}/${cmd.modelId}`);
+					if (!(await pi.setModel(model))) return fail(`no API key for ${cmd.provider}/${cmd.modelId}`);
+				}
 				if (cmd.thinkingLevel) pi.setThinkingLevel?.(cmd.thinkingLevel);
 				return { success: true };
 			case "set_thinking_level":

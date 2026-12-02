@@ -8,6 +8,8 @@ import { type Envelope, type PendingUi, paths } from "../../src/protocol.ts";
 import { scanStored } from "../../src/daemon/stored.ts";
 
 export const REPO = join(import.meta.dir, "..", "..");
+// Every omp an E2E starts (tmux, PTY, shim) runs this checkout's extension, not the installed plugin copy.
+process.env.OMC_EXTENSION_ENTRY = join(REPO, "src", "extension", "index.ts");
 
 export interface EventsData {
 	cursor: number;

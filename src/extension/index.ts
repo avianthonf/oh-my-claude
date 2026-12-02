@@ -3,9 +3,11 @@
  * Inert in subagent sessions. Reach is reported honestly in `hello`.
  */
 
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { audit } from "../daemon/audit.ts";
 import { installLauncher } from "../wrap/launcher.ts";
-import { paths, PROTOCOL_VERSION, SPAWN_TOKEN_ENV, type Capabilities, type DaemonToExt, type ExtToDaemon, type HelloFrame, type PlanOption } from "../protocol.ts";
+import { EXTENSION_ENTRY_ENV, paths, PROTOCOL_VERSION, SPAWN_TOKEN_ENV, type Capabilities, type DaemonToExt, type ExtToDaemon, type HelloFrame, type PlanOption } from "../protocol.ts";
 import { executeCommand } from "./commands.ts";
 import { createLink, type Link } from "./link.ts";
 import { EvtQueue } from "./evt-queue.ts";
@@ -95,7 +97,11 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 	} catch {
 		// Non-fatal: the plugin itself still works without the launcher on PATH.
 	}
-	// The daemon's `-e` and the installed plugin can both load this file in one omp process: the first load wins.
+	// The daemon's `-e` and the installed plugin can both load this file in one omp process. A daemon-spawned
+	// omp names the copy it passed in OMC_EXTENSION_ENTRY, so its own code runs; other copies stay inert.
+	const preferred = process.env[EXTENSION_ENTRY_ENV];
+	if (preferred && realpathSync(preferred) !== realpathSync(fileURLToPath(import.meta.url))) return;
+	// Otherwise the first load wins.
 	const g = globalThis as Record<symbol, unknown>;
 	if (g[EXTENSION_LOADED]) return;
 	g[EXTENSION_LOADED] = true;

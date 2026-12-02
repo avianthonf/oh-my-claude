@@ -26,6 +26,8 @@ export interface OmpCtx {
 	/** "tui" | "rpc" | "json" | "print" */
 	mode: string;
 	model?: unknown;
+	/** omp 19.3.0: `find(provider, modelId)` returns the Model object `setModel` takes, or undefined. */
+	modelRegistry?: { find(provider: string, modelId: string): unknown };
 	agent?: { kind: "main" | "sub"; id?: string; name?: string };
 	ui: {
 		setEditorText(text: string): void;
@@ -79,8 +81,8 @@ export interface OmpPi {
 	/** Documented: persists a custom session entry (`appendEntry("type", data)`). Display behavior is not documented. */
 	appendEntry?(customType: string, data?: unknown): void;
 	registerTool(tool: OmpToolDefinition): void;
-	/** Name documented; signature not documented. Called with a "provider/modelId" selector. */
-	setModel?(selector: string): unknown;
+	/** omp 19.3.0: takes a Model object from `ctx.modelRegistry.find`; resolves false when no API key is configured. */
+	setModel?(model: unknown): Promise<boolean>;
 	setThinkingLevel?(level: string): void;
 	getThinkingLevel?(): string | undefined;
 	/** Name documented; return shape not documented. */
