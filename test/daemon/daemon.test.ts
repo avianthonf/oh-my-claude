@@ -359,3 +359,25 @@ describe("extension binding", () => {
 		await daemon.shutdown();
 	});
 });
+
+describe("update drain", () => {
+	test("only a hello carrying the installed code drains; draining refuses spawns and exits when idle", async () => {
+		const root = newRoot();
+		const layout = paths(root);
+		mkdirSync(layout.root, { recursive: true });
+		const daemon = new Daemon(layout, 60_000, { loaded: "old", onDisk: () => "new" });
+
+		// A foreign or stale extension copy (hash matches neither) is not an update.
+		daemon.attachExt({ ...hello("s1", "/"), codeHash: "other" }, { send() {} });
+		expect(daemon.draining).toBe(false);
+
+		daemon.attachExt({ ...hello("s2", "/"), codeHash: "new" }, { send() {} });
+		expect(daemon.draining).toBe(true);
+		const open = await daemon.handle({ t: "call", id: "o", chat: "c", op: "sessions", args: { action: "open", cwd: root } });
+		expect(open.error).toBe("daemon updating to new oh-my-claude code, retry in a moment");
+
+		await daemon.done; // no spawned session is busy, so it exits on its own
+		expect(JSON.parse(readFileSync(layout.restore, "utf8"))).toEqual([]);
+		expect(readFileSync(layout.audit, "utf8")).toContain('"op":"drain_exit"');
+	});
+});

@@ -10,6 +10,7 @@ import { executeCommand } from "./commands.ts";
 import { createLink, type Link } from "./link.ts";
 import { EvtQueue } from "./evt-queue.ts";
 import type { OmpCtx, OmpPi } from "./omp-types.ts";
+import { codeHash } from "../version.ts";
 
 /** Events forwarded to the daemon as `evt` frames (passthrough plus the ones we rely on). */
 const FORWARDED_EVENTS = [
@@ -98,6 +99,7 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 	const g = globalThis as Record<symbol, unknown>;
 	if (g[EXTENSION_LOADED]) return;
 	g[EXTENSION_LOADED] = true;
+	const loadedCode = codeHash();
 	let ctx: OmpCtx | undefined;
 	let seq = 0;
 	let busy = false;
@@ -153,6 +155,7 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 			sessionFile: ctx.sessionManager.getSessionFile?.() ?? undefined,
 			cwd: ctx.cwd,
 			spawnedBy: process.env[SPAWN_TOKEN_ENV] || undefined,
+			codeHash: loadedCode,
 			tmuxPane,
 			tmuxSocket,
 			wrapSock,

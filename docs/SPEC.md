@@ -30,6 +30,7 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 12. [todo] Signed release: Af generates the minisign key, sets secrets, tags v0.1.0.
 13. [done] A second hello for a session whose extension connection is still open must not take over the binding: the live connection wins; the newcomer gets "session already attached by pid X", is logged (`ext_rejected`) and goes inert. Takeover only after the old connection closed (incl. the reattach window). A spawn token whose session is bound to a live connection is ignored. (added 2026-12-02)
 14. [done] The extension loads at most once per omp process (daemon `-e` plus the installed plugin): a process-wide guard symbol; the first copy wins. (added 2026-12-02)
+15. [done] Plugin updates replace the daemon safely. Daemon and extension compute a content hash of the installed src/ tree. A hello carrying the installed hash, differing from the running daemon's, starts a drain: new spawns are refused ("daemon updating to new oh-my-claude code, retry in a moment"); the daemon waits until no request is in flight and no spawned session is busy, notifies attached chats, records spawned sessions in restore.json and exits; the next daemon restores them with --restore and reattaches their chats. (added 2026-12-02)
 
 ## 3. Everything visible inside omp [todo]
 - Every message Claude sends to an omp session, and every reply omp sends back to Claude, appears in that omp session's own transcript as it happens, labelled with the chat (e.g. "Claude (chat omc-test): …").

@@ -40,6 +40,8 @@ export function paths(root = process.env.OMC_HOME ?? DEFAULT_RUN_ROOT) {
 		remote: join(state, "remote.json"),
 		tsnetDir: join(state, "tsnet"),
 		oauth: join(state, "oauth.json"),
+		/** Spawned sessions a draining daemon stopped, for its successor to restore. */
+		restore: join(root, "restore.json"),
 	};
 }
 
@@ -190,6 +192,8 @@ export interface HelloFrame {
 	reach: Partial<Capabilities>;
 	/** Process diagnostics for the audit log: who started this omp and with which oh-my-claude-relevant env. */
 	proc?: { ppid: number; argv: string[]; env: Record<string, string> };
+	/** Content hash of the extension's code (src/ tree) at load; a daemon running other code drains when it matches the install. */
+	codeHash?: string;
 }
 
 export type ExtToDaemon =

@@ -59,6 +59,8 @@ if (import.meta.main) {
 	const stop = () => void running.daemon.shutdown();
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);
+	// Sessions a draining predecessor stopped for an update; failures are reported to their chats.
+	void running.daemon.restoreAfterUpdate();
 	await running.done;
 	process.exit(0);
 }

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { audit } from "./audit.ts";
+import { codeHash } from "../version.ts";
 import { Chats, loadPending, persistPending } from "./chats.ts";
 import { collabLink } from "./collab.ts";
 import { BashJobs, childEnv, resolveInside } from "./exec.ts";
@@ -42,6 +43,7 @@ export interface Layout {
 	pendingInbox: string;
 	audit: string;
 	secrets: string;
+	restore: string;
 }
 
 export interface Wire {
@@ -121,6 +123,9 @@ export class Daemon {
 	#remote?: RemoteAdmin;
 	#cancelGrace?: () => void;
 	#stopping = false;
+	/** A newer plugin version is installed: refuse spawns, wait for spawned sessions to go idle, then exit for a respawn. */
+	#draining = false;
+	#inflight = 0;
 	#finish: () => void;
 	/** The real omp binary, resolved once at start (shims skipped). Undefined: omp is not installed. */
 	readonly #omp = resolveOmp();
@@ -129,6 +134,8 @@ export class Daemon {
 	constructor(
 		readonly layout: Layout,
 		private readonly graceMs: number,
+		/** `loaded`: hash of the code this daemon runs. `onDisk`: hash of the installed code now (re-read on demand). */
+		private readonly code: { loaded: string; onDisk: () => string } = defaultCode(),
 	) {
 		const d = Promise.withResolvers<void>();
 		this.done = d.promise;
@@ -136,6 +143,70 @@ export class Daemon {
 		this.chats.restore(loadPending(layout.pendingInbox));
 		rmSync(layout.pendingInbox, { force: true });
 		this.#scheduleGrace();
+	}
+
+	get draining(): boolean {
+		return this.#draining;
+	}
+
+	/** Starts draining when a hello carries the code now installed on disk and it differs from what this daemon runs. */
+	#maybeDrain(h: HelloFrame): void {
+		if (this.#draining || this.#stopping || !h.codeHash || h.codeHash === this.code.loaded) return;
+		if (this.code.onDisk() !== h.codeHash) return; // e.g. an older or foreign extension copy: not an update
+		this.#draining = true;
+		audit(this.layout.audit, { op: "drain_start", loaded: this.code.loaded, installed: h.codeHash, pid: h.pid });
+		for (const l of this.#live.values()) {
+			if (l.pty) this.#notifyAttached(l, `oh-my-claude updated: daemon will restart once session ${l.sessionId} is idle; it is then restored`);
+		}
+		queueMicrotask(() => this.#checkDrain());
+	}
+
+	/** Exits once draining, with no request in flight, no pending spawn, and no busy spawned session. */
+	#checkDrain(): void {
+		if (!this.#draining || this.#stopping || this.#inflight > 0 || this.#spawns.size > 0) return;
+		const spawned = [...this.#live.values()].filter((l) => l.pty);
+		// busy === null (extension gone) cannot become idle; only a known-busy turn blocks the restart.
+		if (spawned.some((l) => l.busy === true)) return;
+		const restore: RestoreEntry[] = spawned.map((l) => ({
+			sessionId: l.sessionId,
+			cwd: l.cwd,
+			attached: [...l.attached],
+			planReview: l.pendingUi.some((p) => p.kind === "plan_review"),
+		}));
+		writeFileSync(this.layout.restore, `${JSON.stringify(restore)}\n`, { mode: 0o600 });
+		audit(this.layout.audit, { op: "drain_exit", restore: restore.map((r) => r.sessionId), states: [...this.#live.values()].map((l) => [l.sessionId, !!l.pty, l.busy]) });
+		void this.shutdown();
+	}
+
+	/** Restores the spawned sessions a draining predecessor stopped; called once after start. */
+	async restoreAfterUpdate(): Promise<void> {
+		let entries: RestoreEntry[];
+		try {
+			entries = JSON.parse(readFileSync(this.layout.restore, "utf8")) as RestoreEntry[];
+		} catch {
+			return;
+		}
+		rmSync(this.layout.restore, { force: true });
+		const release = this.hold();
+		try {
+			for (const r of entries) {
+				try {
+					await waitLeaseFree(this.#ompBin(), r.sessionId);
+					const id = await this.#spawn(["--restore", r.sessionId], r.cwd, false);
+					const l = this.#live.get(id);
+					if (!l) continue;
+					for (const c of r.attached) l.attached.add(c);
+					if (r.planReview) await this.#call(l, { type: "x_open_plan_review" }).catch(() => {});
+					this.#notifyAttached(l, `session ${r.sessionId} restored after the oh-my-claude update${id === r.sessionId ? "" : ` as ${id}`}`);
+					audit(this.layout.audit, { op: "restored", sessionId: r.sessionId, as: id });
+				} catch (e) {
+					for (const c of r.attached) this.chats.notify(c, { from: "daemon", sessionId: r.sessionId, text: `restore after update failed: ${errMsg(e)}` });
+					audit(this.layout.audit, { op: "restore_failed", sessionId: r.sessionId, error: errMsg(e) });
+				}
+			}
+		} finally {
+			release();
+		}
 	}
 
 	#ompBin(): string {
@@ -195,6 +266,7 @@ export class Daemon {
 			op: "ext_hello", sessionId: h.sessionId, sessionFile: h.sessionFile, pid: h.pid, spawnedBy: h.spawnedBy, pendingSpawn: pending !== undefined,
 			rebound: owner !== undefined && l === owner, proc: h.proc,
 		});
+		this.#maybeDrain(h);
 		return [...l.attached];
 	}
 
@@ -281,6 +353,7 @@ export class Daemon {
 				return;
 			case "busy":
 				l.busy = o.busy === true;
+				if (!l.busy) this.#checkDrain();
 				return;
 			default:
 				return;
@@ -345,7 +418,12 @@ export class Daemon {
 		const sessions = [...this.#live.values()];
 		for (const l of sessions) {
 			if (l.pty) {
-				this.#notifyAttached(l, `daemon stopping: spawned session ${l.sessionId} stopped; resume with id ${l.sessionId}`);
+				this.#notifyAttached(
+					l,
+					this.#draining
+						? `daemon restarting for the oh-my-claude update: session ${l.sessionId} is restored by the new daemon`
+						: `daemon stopping: spawned session ${l.sessionId} stopped; resume with id ${l.sessionId}`,
+				);
 			}
 		}
 		persistPending(this.layout.pendingInbox, this.chats.pending());
@@ -363,6 +441,7 @@ export class Daemon {
 		let error: string | undefined;
 		const sid = call.args.sessionId;
 		const sessionScoped = typeof sid === "string" && sid !== "*";
+		this.#inflight++;
 		try {
 			const pre = sessionScoped ? this.#live.get(sid) : undefined;
 			if (pre) this.#attachChat(pre, call.chat, call.args.plan);
@@ -370,6 +449,10 @@ export class Daemon {
 		} catch (e) {
 			ok = false;
 			error = errMsg(e);
+		} finally {
+			this.#inflight--;
+			// After the reply is on its way: a drain may be waiting for this request.
+			setTimeout(() => this.#checkDrain(), 0);
 		}
 		audit(this.layout.audit, { chat: call.chat, op: call.op, sessionId: call.args.sessionId, ok, error });
 		const env: Envelope = { ok, chat: call.chat, inbox: this.chats.drain(call.chat) };
@@ -532,6 +615,7 @@ export class Daemon {
 	}
 
 	async #spawn(args: string[], cwd: string, plan: boolean): Promise<string> {
+		if (this.#draining) throw new Error("daemon updating to new oh-my-claude code, retry in a moment");
 		const token = randomUUID();
 		this.#cancel(); // a pending spawn keeps the daemon up until the child connects or fails
 		const bound = Promise.withResolvers<string>();
@@ -564,6 +648,7 @@ export class Daemon {
 			if (!this.#stopping) this.#notifyAttached(l, `session ${l.sessionId} exited`);
 		}
 		this.#scheduleGrace();
+		this.#checkDrain();
 	}
 
 	async #send(a: Record<string, unknown>): Promise<unknown> {
@@ -913,6 +998,18 @@ export class Daemon {
 
 function newLive(sessionId: string, cwd: string): Live {
 	return { sessionId, cwd, busy: null, pendingUi: [], attached: new Set(), ring: new EventRing(), replies: new Map() };
+}
+
+interface RestoreEntry {
+	sessionId: string;
+	cwd: string;
+	attached: string[];
+	planReview: boolean;
+}
+
+function defaultCode(): { loaded: string; onDisk: () => string } {
+	const loaded = codeHash();
+	return { loaded, onDisk: () => codeHash() };
 }
 
 function escapeRe(s: string): string {
