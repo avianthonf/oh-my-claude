@@ -17,13 +17,13 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 
 ## 2. Pending items (do in this order, clean commits) 
 1. [todo] Push README (needs Af's yes).
-2. [todo] Turn on `collab.autoStart` so `link` works (needs Af's yes).
-3. [blocked: Af decision] omp uses the Anthropic subscription OAuth (credential 6). That violates Anthropic's third-party terms, so switch to an API key or OpenRouter.
+2. [done 2026-12-02, Af's yes] `collab.autoStart: view` in Af's `~/.omp/agent/config.yml` (appended, nothing else changed). Least privilege: `link` gives view links; control links are refused by omp ("host … does not publish control access"). Verified: `link` on a live session returned an `https://my.omp.sh/#…` view URL.
+3. [deferred by Af 2026-12-02: keeps subscription OAuth for now; ToS risk noted] omp uses the Anthropic subscription OAuth (credential 6), which violates Anthropic's third-party terms; the alternative is an API key or OpenRouter.
 4. [done 2026-12-02] Re-test the six live-test fixes over a real MCP client on HTTP `/mcp` (test/e2e/mcp-http.e2e.test.ts): plan keep stays bound with planReview native, isIdle false during a turn, every summarized event under 4 KB, link, slash command typed over a real ghost suggestion (omp `composer.predictions`, default on; the predictor skips trivial turns), session paging; reconnect in reconnect.e2e.
 5. [done 2026-12-02 except shim-in-real-window, which needs Af] test/e2e/a3.e2e.test.ts: abort (a running `sleep 60` never writes its file), model switch (get_state shows the new model), subagent list/read/message (message reaches the subagent only via the main agent: `subagents: "viaAgent"`; omp exposes no subagent registry to extensions, so `steer_subagent` is unsupported), takeover (refused for a session with no saved turns, since omp cannot `--restore` it; after one turn the session moves to a daemon PTY and the old window's omp exits). E2E-spawned omp now runs the repo's extension, not the installed plugin copy (`OMC_EXTENSION_ENTRY`); before this, E2Es tested the installed extension.
 6. [todo] Claude Code same-machine path (install Claude Code; Af signs in).
 7. [todo] Claude Code remote path (needs a second device).
-8. [todo] Re-test on omp 19.4.1 before updating (Af's yes to update).
+8. [deferred by Af 2026-12-02] Re-test on omp 19.4.1 before updating. Everything stays pinned to 19.3.0 behaviour.
 9. [done: superseded by §3] Superseded by section 3 (events visible inside omp). (clarified 2026-12-02)
 10. [todo] Root cause of the extension disconnect after plan "keep" (pid changed 16808 → 16997). Skipped by Af 2026-12-02; findings: no re-exec, a second omp claimed the session id (pid 16997), ran on pre-33fa15d code, see audit logging (ext_hello/ext_bye/pty_spawn/pty_exit).
 11. [todo] File the upstream issues in docs/upstream/ (Af's yes; public).
