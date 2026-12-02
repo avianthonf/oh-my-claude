@@ -50,6 +50,15 @@ switch (command) {
 		await runWrap(process.argv.slice(3));
 		break;
 	}
+	case "install-launcher": {
+		// Lazy, like every subcommand here: keeps CLI startup cost per command.
+		const { installLauncher } = await import("./wrap/launcher.ts");
+		const i = process.argv.indexOf("--dir");
+		const launcher = installLauncher(i >= 0 ? process.argv[i + 1] : undefined);
+		console.log(`installed ${launcher.target}`);
+		if (!launcher.onPath) console.log(`add to PATH: export PATH="${launcher.dir}:$PATH"`);
+		break;
+	}
 	case "install-shim": {
 		// Lazy: keeps the shim writer out of every other subcommand's startup path.
 		const { installShim } = await import("./wrap/shim.ts");

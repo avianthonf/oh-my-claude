@@ -6,7 +6,7 @@
 	"private": true,
 	"engines": { "bun": ">=1.4.0" },
 	"bin": {
-		"oh-my-claude": "./src/cli.ts"
+		"oh-my-claude": "./bin/oh-my-claude"
 	},
 	"omp": {
 		"extensions": ["./src/extension/index.ts"]

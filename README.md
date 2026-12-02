@@ -10,7 +10,13 @@ Install the omp plugin:
 omp plugin install github:avianthonf/oh-my-claude
 ```
 
-Then start omp once. The plugin installs an `oh-my-claude` launcher into `~/.local/bin` on session start. If `~/.local/bin` is not on your PATH, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile.
+Then put the `oh-my-claude` launcher on your PATH (works with only omp installed; no Bun needed):
+
+```sh
+~/.omp/plugins/node_modules/.bin/oh-my-claude install-launcher
+```
+
+This writes `~/.local/bin/oh-my-claude`. If `~/.local/bin` is not on your PATH, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. The extension also refreshes the launcher whenever an omp session starts.
 
 To also route interactive omp through the wrapper (optional), run:
 

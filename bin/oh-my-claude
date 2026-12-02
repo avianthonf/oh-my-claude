@@ -1,0 +1,20 @@
+#!/bin/sh
+# Package bin: runs the oh-my-claude CLI with omp's embedded Bun, so no separate Bun install is needed.
+# Resolves symlinks (node_modules/.bin links here) to find src/cli.ts next to this file.
+self=$0
+while [ -L "$self" ]; do
+	link=$(readlink "$self")
+	case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+cli=$(cd "$(dirname "$self")/.." && pwd)/src/cli.ts
+if command -v bun >/dev/null 2>&1; then exec bun "$cli" "$@"; fi
+# Skip the oh-my-claude omp shim (it carries this marker) to reach the real omp binary.
+IFS=:
+for d in $PATH; do
+	[ -x "$d/omp" ] || continue
+	head -c 512 "$d/omp" 2>/dev/null | grep -q 'oh-my-claude omp shim' && continue
+	unset IFS
+	BUN_BE_BUN=1 exec "$d/omp" "$cli" "$@"
+done
+echo "oh-my-claude: neither bun nor omp found on PATH" >&2
+exit 127
