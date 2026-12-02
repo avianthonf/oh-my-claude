@@ -42,7 +42,7 @@ const SETUP_TIMEOUT_MS = 5 * 60_000;
 
 /** Default daemon-backed deps for the CLI entry point. */
 export function defaultDeps(version: string, print: (line: string) => void = console.log): Deps {
-	const client = new DaemonClient();
+	const client = new DaemonClient(paths().root, "cli");
 	const call: RemoteCall = async (action, args = {}) => {
 		const env = await client.call("cli", "remote", { action, ...args });
 		if (!env.ok) throw new Error(env.error ?? `remote ${action} failed`);

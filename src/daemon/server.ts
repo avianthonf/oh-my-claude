@@ -16,6 +16,8 @@ interface Conn {
 	decoder: TextDecoder;
 	ext?: { sessionId: string; wire: { send(f: DaemonToExt): void } };
 	client?: boolean;
+	/** Releases this client connection's hold on the daemon; set on `client` hello. */
+	release?: () => void;
 	/** Bytes Bun's socket did not accept yet; flushed on `drain`. */
 	out: Buffer[];
 }
@@ -73,6 +75,7 @@ export function listen(path: string, token: string, daemon: Daemon): { stop(): v
 			close(s) {
 				const ext = s.data.ext;
 				if (ext) daemon.detachExt(ext.sessionId, ext.wire);
+				s.data.release?.();
 			},
 			error() {},
 		},
@@ -88,8 +91,13 @@ export function listen(path: string, token: string, daemon: Daemon): { stop(): v
 		if (conn.client) {
 			if (msg.t !== "call") return;
 			const call = msg as ClientCall;
-			const envelope = await daemon.handle(call);
-			send(s, encode({ t: "result", id: call.id, envelope }));
+			const release = daemon.hold();
+			try {
+				const envelope = await daemon.handle(call);
+				send(s, encode({ t: "result", id: call.id, envelope }));
+			} finally {
+				release();
+			}
 			return;
 		}
 		if (msg.t === "hello") {
@@ -111,6 +119,7 @@ export function listen(path: string, token: string, daemon: Daemon): { stop(): v
 				return;
 			}
 			conn.client = true;
+			if (h.role === "cli") conn.release = daemon.hold();
 			return;
 		}
 		s.end();

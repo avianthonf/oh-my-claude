@@ -227,24 +227,6 @@ describe("grace shutdown vs remote", () => {
 		return spawnLog;
 	}
 
-	test("enabled remote keeps the daemon alive past grace and spawns the sidecar once", async () => {
-		const root = mkdtempSync("/tmp/omc-");
-		roots.push(root);
-		const spawnLog = fakeSidecar(root);
-		mkdirSync(paths(root).state, { recursive: true, mode: 0o700 });
-		writeRemote(paths(root).state, { ...defaultRemote(), enabled: true });
-		const r = startDaemon({ root, graceMs: 5 });
-		if (!r) throw new Error("daemon did not start");
-		running.push(r);
-		let exited = false;
-		void r.done.then(() => (exited = true));
-		// Real timers on purpose: wait for the spawn, then let several grace periods pass with the daemon still running.
-		while (!existsSync(spawnLog)) await Bun.sleep(5);
-		await Bun.sleep(100);
-		expect(exited).toBe(false);
-		expect(readFileSync(spawnLog, "utf8").trim().split("\n")).toEqual(["spawn"]);
-	});
-
 	test("disabled remote still shuts the daemon down after grace", async () => {
 		const root = mkdtempSync("/tmp/omc-");
 		roots.push(root);
@@ -253,5 +235,84 @@ describe("grace shutdown vs remote", () => {
 		if (!r) throw new Error("daemon did not start");
 		await r.done;
 		expect(() => readFileSync(spawnLog, "utf8")).toThrow();
+	});
+
+	test("enabled remote with no sessions or clients shuts down after grace and stops the sidecar", async () => {
+		const root = mkdtempSync("/tmp/omc-");
+		roots.push(root);
+		const pidFile = join(root, "sidecar.pid");
+		const bin = join(root, "fake-omc-tsnet");
+		writeFileSync(bin, `#!/bin/sh\necho $$ > '${pidFile}'\necho '{"event":"needs_login","authURL":"https://login.example/a"}'\ncat >/dev/null\n`);
+		chmodSync(bin, 0o755);
+		process.env.OMC_TSNET_BIN = bin;
+		mkdirSync(paths(root).state, { recursive: true, mode: 0o700 });
+		writeRemote(paths(root).state, { ...defaultRemote(), enabled: true });
+		const r = startDaemon({ root, graceMs: 2000 });
+		if (!r) throw new Error("daemon did not start");
+		while (!existsSync(pidFile)) await Bun.sleep(5);
+		const pid = Number(readFileSync(pidFile, "utf8").trim());
+		await r.done;
+		let alive = true;
+		for (let i = 0; i < 100 && alive; i++) {
+			try {
+				process.kill(pid, 0);
+				await Bun.sleep(20);
+			} catch {
+				alive = false;
+			}
+		}
+		expect(alive).toBe(false);
+	});
+
+	test("a connected CLI client holds the daemon up during needs_login until it disconnects", async () => {
+		const root = mkdtempSync("/tmp/omc-");
+		roots.push(root);
+		fakeSidecar(root);
+		mkdirSync(paths(root).state, { recursive: true, mode: 0o700 });
+		writeRemote(paths(root).state, { ...defaultRemote(), enabled: true });
+		const r = startDaemon({ root, graceMs: 20 });
+		if (!r) throw new Error("daemon did not start");
+		running.push(r);
+		const layout = paths(root);
+		const token = readOrCreateToken(layout.secrets);
+		const cli = await connect(layout.socket);
+		cli.send({ t: "client", proto: PROTOCOL_VERSION, token, role: "cli" });
+		let exited = false;
+		void r.done.then(() => (exited = true));
+		await Bun.sleep(150);
+		expect(exited).toBe(false);
+		cli.end();
+		await r.done;
+		expect(exited).toBe(true);
+	});
+
+	test("an open mcp-role connection with no in-flight call does not hold the daemon", async () => {
+		const root = mkdtempSync("/tmp/omc-");
+		roots.push(root);
+		const r = startDaemon({ root, graceMs: 20 });
+		if (!r) throw new Error("daemon did not start");
+		running.push(r);
+		const layout = paths(root);
+		const token = readOrCreateToken(layout.secrets);
+		const mcp = await connect(layout.socket);
+		mcp.send({ t: "client", proto: PROTOCOL_VERSION, token, role: "mcp" });
+		await r.done;
+		mcp.end();
+	});
+
+	test("a hold keeps the daemon alive until its release runs", async () => {
+		const root = mkdtempSync("/tmp/omc-");
+		roots.push(root);
+		const r = startDaemon({ root, graceMs: 20 });
+		if (!r) throw new Error("daemon did not start");
+		running.push(r);
+		const release = r.daemon.hold();
+		let exited = false;
+		void r.done.then(() => (exited = true));
+		await Bun.sleep(150);
+		expect(exited).toBe(false);
+		release();
+		await r.done;
+		expect(exited).toBe(true);
 	});
 });

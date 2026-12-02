@@ -105,6 +105,8 @@ export class Daemon {
 	readonly done: Promise<void>;
 	#live = new Map<string, Live>();
 	#spawns = new Map<string, Spawn>();
+	/** Open client connections and in-flight requests; each keeps the daemon from its grace shutdown. */
+	#holds = 0;
 	#remote?: RemoteAdmin;
 	#cancelGrace?: () => void;
 	#stopping = false;
@@ -252,14 +254,23 @@ export class Daemon {
 	}
 
 	#scheduleGrace(): void {
-		if (this.#stopping || this.#liveCount() > 0 || this.#spawns.size > 0) return;
+		if (this.#stopping || this.#liveCount() > 0 || this.#spawns.size > 0 || this.#holds > 0) return;
 		this.#cancel();
-		const t = setTimeout(() => {
-			// Remote enabled: the sidecar's tsnet login lives in this process, so re-arm instead of exiting.
-			if (this.#remote?.keepAlive()) this.#scheduleGrace();
-			else void this.shutdown();
-		}, this.graceMs);
+		const t = setTimeout(() => void this.shutdown(), this.graceMs);
 		this.#cancelGrace = () => clearTimeout(t);
+	}
+
+	/** Keeps the daemon running until the returned release runs; the last release re-arms grace. */
+	hold(): () => void {
+		this.#holds++;
+		this.#cancel();
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			this.#holds--;
+			this.#scheduleGrace();
+		};
 	}
 
 	#cancel(): void {

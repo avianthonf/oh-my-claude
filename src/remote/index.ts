@@ -14,6 +14,8 @@ import { defaultStore, type OAuthStore } from "./store.ts";
 /** What the remote runtime needs from the daemon. */
 export interface RemoteHost {
 	handle(call: ClientCall): Promise<Envelope>;
+	/** Keeps the daemon alive while a request is in flight; call the returned release when done. */
+	hold(): () => void;
 	/** Operator-facing notice to live omp sessions and attached chats. */
 	notifyAll(text: string): void;
 	/** Appends one audit record. */
@@ -23,8 +25,6 @@ export interface RemoteHost {
 /** The daemon's view of the remote runtime: the `remote` op delegates here. */
 export interface RemoteAdmin {
 	action(args: Record<string, unknown>): Promise<unknown>;
-	/** True while remote is enabled; the daemon must not shut down, since the sidecar's login lives in it. */
-	keepAlive(): boolean;
 }
 
 export interface Remote extends RemoteAdmin {
@@ -75,7 +75,17 @@ export function startRemote(opts: { root: string; daemon: RemoteHost; now?: () =
 
 	mkdirSync(layout.root, { recursive: true, mode: 0o700 });
 	rmSync(layout.http, { force: true });
-	const server = Bun.serve({ unix: layout.http, fetch: req => handler(req) });
+	const server = Bun.serve({
+		unix: layout.http,
+		fetch: async req => {
+			const release = daemon.hold();
+			try {
+				return await handler(req);
+			} finally {
+				release();
+			}
+		},
+	});
 	chmodSync(layout.http, 0o600);
 
 	let lastState: string | undefined;
@@ -156,7 +166,6 @@ export function startRemote(opts: { root: string; daemon: RemoteHost; now?: () =
 	};
 
 	return {
-		keepAlive: () => readRemote(layout.state).enabled,
 		action: admin,
 		stop(): void {
 			clearInterval(timer);

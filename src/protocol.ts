@@ -234,12 +234,14 @@ export class LineDecoder {
 
 // ─── Daemon client API (used by the MCP layer; JSONL over the same socket) ─────
 
-/** MCP layer connects with `{t:"client", proto, token, chat}`; then sends `{t:"call", id, op, args}`. */
+/** MCP layer connects with `{t:"client", proto, token, role}`; then sends `{t:"call", id, op, args}`. */
 export interface ClientHello {
 	t: "client";
 	proto: number;
 	/** Bearer token from `paths().secrets`; required for every non-extension client. */
 	token: string;
+	/** `cli` connections keep the daemon alive while open; `mcp` (the default) only hold it per in-flight call. */
+	role?: "cli" | "mcp";
 }
 
 export type ClientOp =

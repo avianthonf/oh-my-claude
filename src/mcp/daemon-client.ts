@@ -46,13 +46,15 @@ function connectSocket(socketPath: string): Promise<Socket> {
  */
 export class DaemonClient {
 	readonly #root: string;
+	readonly #role: "cli" | "mcp";
 	#sock: Promise<Socket> | undefined;
 	#decoder = new LineDecoder();
 	#pending = new Map<string, { resolve: (env: Envelope) => void; reject: (err: Error) => void }>();
 	#seq = 0;
 
-	constructor(root = paths().root) {
+	constructor(root = paths().root, role: "cli" | "mcp" = "mcp") {
 		this.#root = root;
+		this.#role = role;
 	}
 
 	/** Sends one op for `chat`; resolves with the daemon's Envelope (long-polls are not time-limited here). */
@@ -78,7 +80,7 @@ export class DaemonClient {
 		// Dial first: #dial autostarts the daemon, which is what writes the token #waitForToken reads.
 		const sock = await this.#dial(paths(this.#root).socket);
 		const token = await this.#waitForToken();
-		sock.write(encode({ t: "client", proto: PROTOCOL_VERSION, token }));
+		sock.write(encode({ t: "client", proto: PROTOCOL_VERSION, token, role: this.#role }));
 		sock.on("data", chunk => {
 			for (const frame of this.#decoder.push(chunk.toString("utf8")) as ClientFrame[]) {
 				if (frame.t !== "result") continue;
