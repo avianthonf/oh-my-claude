@@ -182,7 +182,7 @@ function consentPage(p: AuthzParams, clientName: string, requested: Scope[], err
 <h1>Connect ${escapeHtml(clientName)} to oh-my-claude</h1>
 ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ""}
 <form method="post" action="/authorize">
-${hidden("client_id", p.clientId)}${hidden("redirect_uri", p.redirectUri)}${hidden("code_challenge", p.codeChallenge)}${hidden("state", p.state)}${hidden("resource", p.resource)}${hidden("requested_scope", p.scope)}
+${hidden("response_type", "code")}${hidden("code_challenge_method", "S256")}${hidden("client_id", p.clientId)}${hidden("redirect_uri", p.redirectUri)}${hidden("code_challenge", p.codeChallenge)}${hidden("state", p.state)}${hidden("resource", p.resource)}${hidden("requested_scope", p.scope)}
 <p>Permissions:</p>
 ${boxes}
 <p><label>Pairing code (from <code>oh-my-claude remote pair</code>): <input name="pairing" autocomplete="off" required></label></p>
@@ -209,7 +209,8 @@ export async function authorizePost(req: Request, ctx: OAuthContext): Promise<Re
 		return typeof v === "string" ? v : null;
 	};
 	const state = ctx.store.read();
-	const parsed = parseAuthz(get, state, ctx);
+	// 'scope' is the checkbox name in the consent form; the requested scope string travels as requested_scope.
+	const parsed = parseAuthz(k => (k === "scope" ? get("requested_scope") : get(k)), state, ctx);
 	if ("error" in parsed) return html(`<p>${escapeHtml(parsed.error)}</p>`, 400);
 	const { params, client } = parsed;
 	const requested = requestedScopes(get("requested_scope") ?? "");

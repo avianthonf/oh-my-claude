@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { MemoryStore } from "../../src/remote/store.ts";
 import {
 	type OAuthContext,
+	authorizeGet,
 	authorizePost,
 	register,
 	resourceUrl,
@@ -215,4 +216,60 @@ test("valid-token blocked alert fires at most once per hour per key", () => {
 	expect(limiter.allow("tok", t0)).toBe(true);
 	expect(limiter.allow("tok", t0 + 60_000)).toBe(false);
 	expect(limiter.allow("tok", t0 + 60 * 60 * 1000 + 1)).toBe(true);
+});
+
+/** Extracts <input> elements as attribute maps from the consent page HTML. */
+function formInputs(html: string): Map<string, string>[] {
+	return [...html.matchAll(/<input\b([^>]*)>/g)].map(m => {
+		const attrs = new Map<string, string>();
+		for (const a of m[1]!.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) attrs.set(a[1]!, a[2] ?? "");
+		return attrs;
+	});
+}
+
+test("consent round trip: rendered form posts back to a code that exchanges for tokens", async () => {
+	const store = new MemoryStore();
+	const clock = { t: 1_000 };
+	const c = ctx(store, clock);
+	const clientId = await registerClient(c);
+	const verifier = "r".repeat(64);
+	const url = new URL(`${BASE}/authorize`);
+	const query = {
+		client_id: clientId,
+		response_type: "code",
+		code_challenge_method: "S256",
+		redirect_uri: REDIRECT,
+		code_challenge: challenge(verifier),
+		state: "rt",
+		resource: resourceUrl(BASE),
+		scope: "omc:read omc:exec",
+	};
+	for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
+
+	const page = authorizeGet(url, c);
+	expect(page.status).toBe(200);
+	const body: Record<string, string[]> = {};
+	for (const attrs of formInputs(await page.text())) {
+		const name = attrs.get("name");
+		if (!name) continue;
+		const type = attrs.get("type");
+		if (type === "hidden" || (type === "checkbox" && attrs.has("checked"))) {
+			(body[name] ??= []).push(attrs.get("value") ?? "");
+		}
+	}
+	body.pairing = [createPairing(store, clock.t).code];
+
+	const res = await authorizePost(form(body), c);
+	expect(res.status).toBe(302);
+	const location = new URL(res.headers.get("location") ?? "");
+	expect(`${location.origin}${location.pathname}`).toBe(REDIRECT);
+	expect(location.searchParams.get("state")).toBe("rt");
+	const code = location.searchParams.get("code") ?? "";
+	expect(code).not.toBe("");
+
+	const tokenRes = await token(
+		form({ grant_type: "authorization_code", code, client_id: clientId, redirect_uri: REDIRECT, code_verifier: verifier }),
+		c,
+	);
+	expect(tokenRes.status).toBe(200);
 });
