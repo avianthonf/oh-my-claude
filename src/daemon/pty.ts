@@ -14,6 +14,10 @@ export class PtyChild implements TypeTarget {
 	#writes: Promise<void> = Promise.resolve();
 	#done = false;
 
+	get pid(): number {
+		return this.#proc.pid;
+	}
+
 	constructor(argv: string[], opts: { cwd: string; env: Record<string, string> }) {
 		this.#proc = Bun.spawn(argv, {
 			cwd: opts.cwd,

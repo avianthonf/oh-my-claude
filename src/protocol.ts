@@ -188,6 +188,8 @@ export interface HelloFrame {
 	wrapSock?: string;
 	/** Extension-reachable capability reach (daemon may upgrade via multiplexer/pty). */
 	reach: Partial<Capabilities>;
+	/** Process diagnostics for the audit log: who started this omp and with which oh-my-claude-relevant env. */
+	proc?: { ppid: number; argv: string[]; env: Record<string, string> };
 }
 
 export type ExtToDaemon =

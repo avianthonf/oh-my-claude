@@ -180,11 +180,16 @@ export class Daemon {
 			if (pending.plan) this.#call(l, { type: "x_mode_set", mode: "plan", action: "enter" }).catch(() => {});
 		}
 		this.#cancel();
+		audit(this.layout.audit, {
+			op: "ext_hello", sessionId: h.sessionId, pid: h.pid, spawnedBy: h.spawnedBy, pendingSpawn: pending !== undefined,
+			rebound: owner !== undefined && l === owner, proc: h.proc,
+		});
 		return [...l.attached];
 	}
 
 	detachExt(sessionId: string, wire: Wire): void {
 		const l = this.#live.get(sessionId);
+		audit(this.layout.audit, { op: "ext_bye", sessionId, pid: l?.pid, current: l?.ext?.wire === wire });
 		if (!l || l.ext?.wire !== wire) return;
 		l.ext = undefined;
 		l.busy = null;
@@ -522,6 +527,7 @@ export class Daemon {
 		const pty = new PtyChild([this.#ompBin(), "-e", EXTENSION_ENTRY, ...args], { cwd, env: { ...childEnv(), [SPAWN_TOKEN_ENV]: token } });
 		this.#spawns.set(token, { pty, plan, bound });
 		pty.exited.then(() => this.#onPtyExit(pty));
+		audit(this.layout.audit, { op: "pty_spawn", pid: pty.pid, token });
 		const timer = setTimeout(
 			() => bound.reject(new Error(`spawned session did not connect within ${SPAWN_TIMEOUT_MS / 1000} s`)),
 			SPAWN_TIMEOUT_MS,
@@ -539,6 +545,7 @@ export class Daemon {
 	}
 
 	#onPtyExit(pty: PtyChild): void {
+		audit(this.layout.audit, { op: "pty_exit", pid: pty.pid });
 		for (const l of this.#live.values()) {
 			if (l.pty !== pty) continue;
 			l.pty = undefined;

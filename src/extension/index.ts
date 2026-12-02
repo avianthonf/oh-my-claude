@@ -150,6 +150,13 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 			tmuxSocket,
 			wrapSock,
 			reach,
+			proc: {
+				ppid: process.ppid,
+				argv: process.argv,
+				env: Object.fromEntries(
+					Object.entries(process.env).filter(([k, v]) => v !== undefined && /^(OMC_|BUN_|PI_|OMP_|TMUX)/.test(k)),
+				) as Record<string, string>,
+			},
 		};
 	};
 

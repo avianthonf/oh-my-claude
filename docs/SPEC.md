@@ -25,7 +25,7 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 7. [todo] Claude Code remote path (needs a second device).
 8. [todo] Re-test on omp 19.4.1 before updating (Af's yes to update).
 9. [todo] Superseded by section 3 (events visible inside omp).
-10. [todo] Root cause of the extension disconnect after plan "keep" (pid changed 16808 → 16997).
+10. [todo] Root cause of the extension disconnect after plan "keep" (pid changed 16808 → 16997). Skipped by Af 2026-12-02; findings: no re-exec, a second omp claimed the session id (pid 16997), ran on pre-33fa15d code, see audit logging (ext_hello/ext_bye/pty_spawn/pty_exit).
 11. [todo] File the upstream issues in docs/upstream/ (Af's yes; public).
 12. [todo] Signed release: Af generates the minisign key, sets secrets, tags v0.1.0.
 
