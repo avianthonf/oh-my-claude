@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LineDecoder, encode, type ExtToDaemon } from "../../src/protocol.ts";
 import { executeCommand } from "../../src/extension/commands.ts";
-import ohMyClaudeExtension from "../../src/extension/index.ts";
+import ohMyClaudeExtension, { EXTENSION_LOADED } from "../../src/extension/index.ts";
+
+/** Each test simulates a fresh omp process; clear the per-process load guard. */
+const freshLoad = (pi: OmpPi): void => {
+	delete (globalThis as Record<symbol, unknown>)[EXTENSION_LOADED];
+	ohMyClaudeExtension(pi);
+};
 import type { OmpCtx, OmpPi } from "../../src/extension/omp-types.ts";
 
 let dir: string;
@@ -63,7 +69,14 @@ test("hello round-trip and steer command", async () => {
 		resolvePlanReview: () => false,
 	} as unknown as OmpCtx;
 
-	ohMyClaudeExtension(pi);
+	freshLoad(pi);
+	// A second copy in the same process (daemon `-e` plus the installed plugin) must register nothing.
+	const before = handlers.size;
+	const extra = { ...pi, on: () => {
+		throw new Error("second load registered a handler");
+	} } as unknown as OmpPi;
+	ohMyClaudeExtension(extra);
+	expect(handlers.size).toBe(before);
 	await handlers.get("session_start")?.({}, ctx);
 
 	const waitFor = async (pred: () => boolean): Promise<void> => {
@@ -107,7 +120,7 @@ test("plan_review_requested normalizes options to choices and planFilePath to pl
 		shutdown() {},
 		resolvePlanReview: () => false,
 	} as unknown as OmpCtx;
-	ohMyClaudeExtension(pi);
+	freshLoad(pi);
 	await handlers.get("session_start")?.({}, ctx);
 	const before = frames.length;
 	for (let i = 0; i < 100 && !frames.slice(before).some((f) => f.t === "hello"); i++) await Bun.sleep(20);

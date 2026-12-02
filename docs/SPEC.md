@@ -24,15 +24,18 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 6. [todo] Claude Code same-machine path (install Claude Code; Af signs in).
 7. [todo] Claude Code remote path (needs a second device).
 8. [todo] Re-test on omp 19.4.1 before updating (Af's yes to update).
-9. [todo] Superseded by section 3 (events visible inside omp).
+9. [done: superseded by §3] Superseded by section 3 (events visible inside omp). (clarified 2026-12-02)
 10. [todo] Root cause of the extension disconnect after plan "keep" (pid changed 16808 → 16997). Skipped by Af 2026-12-02; findings: no re-exec, a second omp claimed the session id (pid 16997), ran on pre-33fa15d code, see audit logging (ext_hello/ext_bye/pty_spawn/pty_exit).
 11. [todo] File the upstream issues in docs/upstream/ (Af's yes; public).
 12. [todo] Signed release: Af generates the minisign key, sets secrets, tags v0.1.0.
+13. [done] A second hello for a session whose extension connection is still open must not take over the binding: the live connection wins; the newcomer gets "session already attached by pid X", is logged (`ext_rejected`) and goes inert. Takeover only after the old connection closed (incl. the reattach window). A spawn token whose session is bound to a live connection is ignored. (added 2026-12-02)
+14. [done] The extension loads at most once per omp process (daemon `-e` plus the installed plugin): a process-wide guard symbol; the first copy wins. (added 2026-12-02)
 
 ## 3. Everything visible inside omp [todo]
 - Every message Claude sends to an omp session, and every reply omp sends back to Claude, appears in that omp session's own transcript as it happens, labelled with the chat (e.g. "Claude (chat omc-test): …").
 - These are persisted as session entries, so `omp --resume` in that folder (or any later resume) shows the full Claude ↔ omp exchange, not just the "chats attached" notice.
 - Attach/detach, plan approvals Claude gave, and the actions Claude took through extra tools are shown too, briefly.
+- (clarified 2026-12-02, pending Af) Claude's messages carry the label in the prompt text itself, as the prefix "[Claude · chat <id>] ", so the model sees who is speaking and no duplicate entry is needed. Non-prompt items (attach/detach, approvals, extra-tool actions) need display-only persisted entries; whether those render on `--resume` must be verified first.
 
 ## 4. Conversation-first model [todo]
 The product is a three-way conversation: Af ↔ Claude (in Claude), Af ↔ omp (in omp), Claude ↔ omp (through this tool). To Claude, omp is a subagent: Claude messages it and receives its reply when it has fully finished. Claude must never take omp's place.
@@ -41,18 +44,25 @@ The product is a three-way conversation: Af ↔ Claude (in Claude), Af ↔ omp (
 - `message {session, text}`: send a message to omp as the user. Waits up to the call limit (about 45 s). If omp completes in that time, returns the reply. Otherwise returns `state: running` and the reply arrives through `status`.
 - `status {session, wait?}`: returns the session state, and the reply when the state is `completed`. `wait` long-polls up to the call limit.
 - Opening a session and listing sessions (needed to have a conversation at all).
+- Opening a session spawns a process and needs no approval; this is a deliberate decision, not a read-only claim. (clarified 2026-12-02)
 
 ### 4.2 Session state machine
 - `running`: the main agent or at least one subagent still has turns to finish.
 - `completed`: the main agent and all subagents have finished all their turns. Only now is omp's reply considered ready. The reply is the main agent's final message, plus a short note of subagent outcomes.
 - `waiting`: omp is blocked on input (plan review, ask dialog, approval). Without this state Claude would wait forever. It carries what is being asked, and Claude replies with `message` or the approved `answer` tool.
 - `failed`: unrecoverable; Claude should stop waiting and tell Af. Examples: the process crashed, auth expired, or a network/provider error persisted after omp's own retries. Included because otherwise a dead session looks like a long-running one.
+- (clarified 2026-12-02) `completed` = main agent idle AND no live subagent AND a 2 s settle window with no new activity; any new activity (e.g. async subagent results arriving as a new main turn) reopens `running`. Background bash jobs and services do not block `completed`; they are listed in the reply note.
+- (clarified 2026-12-02) Subagent liveness: subagent transcripts (`<session>/<AgentId>.jsonl`) are the reliable baseline; extension reporting from subagent sessions is used only once its in-process/session-id mapping is proven.
+- (clarified 2026-12-02) `waiting` for ask/approval dialogs is detected from a `tool_execution_start` with no matching end, with the screen as fallback. Answering works where keys are reachable (spawned PTY, shim, tmux); elsewhere `waiting` says "answer in the omp window", never a silent hang. Spawned sessions are always PTY.
+- (clarified 2026-12-02) `failed` signals: (1) process death (socket closed and no reattach within the window, or the PTY/tmux child exited); (2) a terminal provider/auth/network error after omp's own retries; (3) a stuck session (no events, no transcript growth) is reported as `running` with `stale: true`, never as `failed`.
 
 ### 4.3 Extra tools (behind per-tool manual approval)
 control (abort, model, thinking, mode, compact, slash commands, screen, settings), answer, agents, exec, link, rpc_raw, takeover, close.
 - Each is marked destructive/non-read-only, so the client defaults to asking.
+- (clarified 2026-12-02) Tool annotations are hints only; whether clients ask by default is unverified. The real controls are Af's per-tool client settings (documented exactly in the README) and the server-side backstop.
 - Af sets, once, in claude.ai (Customize → Connectors → oh-my-claude) and in Claude Code permissions: message/status/sessions = Always allow; everything else = Needs approval.
 - Server-side backstop: extra tools can be disabled entirely in remote.json.
+- (clarified 2026-12-02) The backstop is per-tool enable/disable in remote.json; default all enabled, since Af controls approvals in the clients.
 - Tool descriptions tell Claude to prefer `message`, and to use extra tools only when the conversation can't do the job or Af asks.
 
 ## 5. Parity [todo]

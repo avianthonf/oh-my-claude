@@ -96,6 +96,8 @@ const ERROR_SCREEN_LINES = 20;
 
 /** The extension does not implement this operation; the caller may fall back to another route. */
 export class Unsupported extends Error {}
+/** A hello for a session whose extension connection is still open; the live connection keeps the binding. */
+export class HelloRejected extends Error {}
 
 function errMsg(e: unknown): string {
 	return e instanceof Error ? e.message : String(e);
@@ -148,13 +150,22 @@ export class Daemon {
 		return undefined;
 	}
 
-	/** Registers an extension hello. Returns the chats currently attached to the session. */
+	/**
+	 * Registers an extension hello. Returns the chats currently attached to the session.
+	 * The live connection wins: a hello for a session whose extension connection is still open throws HelloRejected.
+	 */
 	attachExt(h: HelloFrame, wire: Wire): string[] {
 		const pending = h.spawnedBy ? this.#spawns.get(h.spawnedBy) : undefined;
-		if (pending) this.#spawns.delete(h.spawnedBy as string);
 		let l = this.#live.get(h.sessionId);
 		// A restarted omp (new pid, same PTY and spawn token) may announce a different session id: rebind the live session.
 		const owner = h.spawnedBy && !pending ? this.#liveBySpawnToken(h.spawnedBy) : undefined;
+		const holder = l?.ext ? l : owner?.ext ? owner : undefined;
+		if (holder?.ext && holder.ext.wire !== wire) {
+			const reason = `session ${holder.sessionId} already attached by pid ${holder.pid}`;
+			audit(this.layout.audit, { op: "ext_rejected", sessionId: h.sessionId, pid: h.pid, reason, proc: h.proc });
+			throw new HelloRejected(reason);
+		}
+		if (pending) this.#spawns.delete(h.spawnedBy as string);
 		if (!l && owner) {
 			this.#live.delete(owner.sessionId);
 			owner.sessionId = h.sessionId;
@@ -181,7 +192,7 @@ export class Daemon {
 		}
 		this.#cancel();
 		audit(this.layout.audit, {
-			op: "ext_hello", sessionId: h.sessionId, pid: h.pid, spawnedBy: h.spawnedBy, pendingSpawn: pending !== undefined,
+			op: "ext_hello", sessionId: h.sessionId, sessionFile: h.sessionFile, pid: h.pid, spawnedBy: h.spawnedBy, pendingSpawn: pending !== undefined,
 			rebound: owner !== undefined && l === owner, proc: h.proc,
 		});
 		return [...l.attached];

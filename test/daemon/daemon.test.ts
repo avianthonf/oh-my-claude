@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Running, readOrCreateToken, startDaemon } from "../../src/daemon/main.ts";
-import { Daemon } from "../../src/daemon/state.ts";
+import { Daemon, HelloRejected } from "../../src/daemon/state.ts";
 import { defaultRemote, writeRemote } from "../../src/remote/config.ts";
 import {
 	type ClientFrame,
@@ -331,6 +331,31 @@ describe("plan review notices", () => {
 
 		daemon.onExtFrame("s1", { t: "evt", seq: 2, ev: { type: "plan_review_resolved", reviewId: "r1" } });
 		expect(daemon.chats.pending().filter((i) => i.requestId === "r1")).toEqual([]);
+		await daemon.shutdown();
+	});
+});
+
+describe("extension binding", () => {
+	test("the live connection wins; a newcomer binds only after the holder disconnects", async () => {
+		const root = newRoot();
+		const layout = paths(root);
+		mkdirSync(layout.root, { recursive: true });
+		const daemon = new Daemon(layout, 60_000);
+		const wireA = { send() {} };
+		const wireB = { send() {} };
+		daemon.attachExt({ ...hello("s1", "/"), pid: 111 }, wireA);
+
+		expect(() => daemon.attachExt({ ...hello("s1", "/"), pid: 222 }, wireB)).toThrow(
+			new HelloRejected("session s1 already attached by pid 111"),
+		);
+		expect(readFileSync(layout.audit, "utf8")).toContain('"op":"ext_rejected"');
+		const listed = await daemon.handle({ t: "call", id: "l", chat: "c", op: "sessions", args: { action: "list" } });
+		expect(JSON.stringify(listed.data)).toContain('"pid":111');
+
+		daemon.detachExt("s1", wireA);
+		daemon.attachExt({ ...hello("s1", "/"), pid: 222 }, wireB);
+		const after = await daemon.handle({ t: "call", id: "m", chat: "c", op: "sessions", args: { action: "list" } });
+		expect(JSON.stringify(after.data)).toContain('"pid":222');
 		await daemon.shutdown();
 	});
 });

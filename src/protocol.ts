@@ -205,6 +205,8 @@ export type DaemonToExt =
 	| { t: "welcome"; proto: number; attachedChats: string[] }
 	| { t: "cmd"; id: string; cmd: Command | RawCommand }
 	| { t: "attach_changed"; attachedChats: string[] }
+	/** The session is already bound to another live extension connection; this extension goes inert. */
+	| { t: "rejected"; reason: string }
 	| { t: "ping" };
 
 /** omp AgentSessionEvent passthrough plus the extension-observed events we rely on. */

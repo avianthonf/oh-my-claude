@@ -82,6 +82,9 @@ export const trackAsk = (open: Map<string, unknown>, name: string, event: unknow
 	else if (name === "tool_execution_start" && "toolName" in event && event.toolName === "ask") open.set(id, event);
 };
 
+/** Process-wide marker set by the first loaded copy of this extension. */
+export const EXTENSION_LOADED = Symbol.for("oh-my-claude.extension.loaded");
+
 export default function ohMyClaudeExtension(pi: OmpPi): void {
 	// omp initializes each extension factory once at `omp plugin install` (validation) and on every load,
 	// so this puts `oh-my-claude` on PATH right after install. Idempotent; a foreign file is left alone.
@@ -91,6 +94,10 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 	} catch {
 		// Non-fatal: the plugin itself still works without the launcher on PATH.
 	}
+	// The daemon's `-e` and the installed plugin can both load this file in one omp process: the first load wins.
+	const g = globalThis as Record<symbol, unknown>;
+	if (g[EXTENSION_LOADED]) return;
+	g[EXTENSION_LOADED] = true;
 	let ctx: OmpCtx | undefined;
 	let seq = 0;
 	let busy = false;
@@ -195,6 +202,11 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 				return;
 			case "attach_changed":
 				announceAttached(frame.attachedChats);
+				return;
+			case "rejected":
+				// Another omp holds this session; stay inert (no reconnect) rather than fight over the binding.
+				audit(paths().audit, { op: "ext_inert", pid: process.pid, reason: frame.reason });
+				link?.close();
 				return;
 		}
 	};

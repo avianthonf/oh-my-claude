@@ -9,7 +9,7 @@ import {
 	type HelloFrame,
 	PROTOCOL_VERSION,
 } from "../protocol.ts";
-import type { Daemon } from "./state.ts";
+import { type Daemon, HelloRejected } from "./state.ts";
 
 interface Conn {
 	buf: string;
@@ -107,8 +107,16 @@ export function listen(path: string, token: string, daemon: Daemon): { stop(): v
 				return;
 			}
 			const wire = { send: (f: DaemonToExt) => send(s, encode(f)) };
+			let attachedChats: string[];
+			try {
+				attachedChats = daemon.attachExt(h, wire);
+			} catch (e) {
+				if (!(e instanceof HelloRejected)) throw e;
+				send(s, encode({ t: "rejected", reason: e.message }));
+				s.end();
+				return;
+			}
 			conn.ext = { sessionId: h.sessionId, wire };
-			const attachedChats = daemon.attachExt(h, wire);
 			send(s, encode({ t: "welcome", proto: PROTOCOL_VERSION, attachedChats }));
 			return;
 		}
