@@ -9,6 +9,7 @@ import { expectThenType, type TypeTarget } from "./expect.ts";
 import { waitLeaseFree } from "./lease.ts";
 import { parseModelRef, resolveOmp } from "./omp.ts";
 import { PtyChild } from "./pty.ts";
+import type { RemoteAdmin } from "../remote/index.ts";
 import { applySettings, type SettingsRequest } from "./settings.ts";
 import { EventRing, summarize } from "./ring.ts";
 import { scanStored } from "./stored.ts";
@@ -104,6 +105,7 @@ export class Daemon {
 	readonly done: Promise<void>;
 	#live = new Map<string, Live>();
 	#spawns = new Map<string, Spawn>();
+	#remote?: RemoteAdmin;
 	#cancelGrace?: () => void;
 	#stopping = false;
 	#finish: () => void;
@@ -339,6 +341,9 @@ export class Daemon {
 				return this.#link(a);
 			case "rpc_raw":
 				return this.#rpcRaw(a);
+			case "remote":
+				if (!this.#remote) throw new Error("remote runtime not started");
+				return this.#remote.action(a);
 			default:
 				throw new Error(`unknown op ${String(call.op)}`);
 		}
@@ -719,6 +724,23 @@ export class Daemon {
 		if (l.pty) return l.pty;
 		if (l.tmuxPane) return new TmuxPane(l.tmuxPane);
 		return undefined;
+	}
+	/** Injects the remote runtime; the `remote` op delegates to it. */
+	attachRemote(remote: RemoteAdmin): void {
+		this.#remote = remote;
+	}
+
+	/** Operator notice to every live omp session and every chat attached to one. */
+	notifyAll(text: string): void {
+		for (const l of this.#live.values()) {
+			if (l.ext) this.#sendCmd(l, { type: "x_notice", text });
+			this.#notifyAttached(l, text);
+		}
+	}
+
+	/** Appends one audit record to the daemon audit log. */
+	auditEntry(entry: Record<string, unknown>): void {
+		audit(this.layout.audit, entry);
 	}
 
 	#notifyAttached(l: Live, text: string): void {

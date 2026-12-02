@@ -26,6 +26,10 @@ export function paths(root = process.env.OMC_HOME ?? join(homedir(), ".omp", "ru
 		pendingInbox: join(root, "pending-inbox.jsonl"),
 		audit: join(root, "audit.jsonl"),
 		secrets: join(root, "secrets.json"),
+		http: join(root, "http.sock"),
+		remote: join(root, "remote.json"),
+		tsnetDir: join(root, "tsnet"),
+		binDir: join(root, "bin"),
 	};
 }
 
@@ -228,7 +232,8 @@ export type ClientOp =
 	| "agents"
 	| "exec"
 	| "link"
-	| "rpc_raw";
+	| "rpc_raw"
+	| "remote";
 
 export interface ClientCall {
 	t: "call";

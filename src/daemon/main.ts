@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { paths, SHUTDOWN_GRACE_MS } from "../protocol.ts";
+import { startRemote } from "../remote/index.ts";
 import { listen } from "./server.ts";
 import { type Layout, Daemon } from "./state.ts";
 import { tryLock } from "./lock.ts";
@@ -39,8 +40,11 @@ export function startDaemon(opts: { root?: string; graceMs?: number } = {}): Run
 	const daemon = new Daemon(layout, opts.graceMs ?? SHUTDOWN_GRACE_MS);
 	const server = listen(layout.socket, token, daemon);
 	chmodSync(layout.socket, 0o600);
+	const remote = startRemote({ root: layout.root, daemon });
+	daemon.attachRemote(remote);
 	const done = daemon.done.then(() => {
 		server.stop();
+		remote.stop();
 		rmSync(layout.socket, { force: true });
 		closeSync(lock);
 	});

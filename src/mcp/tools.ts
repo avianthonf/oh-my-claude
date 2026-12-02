@@ -237,7 +237,7 @@ function summarize(name: string, envelope: Envelope): string {
  * Last `events` cursor per (chat, sessionId), kept in memory so an `events` call without `cursor`
  * continues where this chat left off. Updated from every `events` result.
  */
-class CursorTracker {
+export class CursorTracker {
 	readonly #cursors = new Map<string, number>();
 
 	get(chat: string, sessionId: string): number | undefined {
@@ -296,8 +296,7 @@ async function invoke(call: CallFn, tracker: CursorTracker, tool: ToolDef, chat:
 }
 
 /** Registers the nine oh-my-claude tools on `server`; each forwards its validated args to `call`. */
-export function registerTools(server: McpServer, call: CallFn): void {
-	const tracker = new CursorTracker();
+export function registerTools(server: McpServer, call: CallFn, tracker: CursorTracker = new CursorTracker()): void {
 	for (const tool of tools) {
 		server.registerTool(
 			tool.name,
