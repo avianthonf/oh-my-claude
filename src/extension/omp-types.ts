@@ -73,9 +73,10 @@ export interface OmpPi {
 	/**
 	 * Custom message in session context. `deliverAs: "nextTurn"` without `triggerTurn` appends it to context
 	 * without starting a turn when idle. A `display: true` message renders immediately, except with "nextTurn".
+	 * `excludeFromContext: true` makes a row that is drawn and persisted but never sent to the model.
 	 */
 	sendMessage?(
-		message: { customType?: string; content: string; display?: boolean },
+		message: { customType?: string; content: string; display?: boolean; excludeFromContext?: boolean },
 		options?: { deliverAs?: "steer" | "followUp" | "nextTurn" | "aside"; triggerTurn?: boolean },
 	): void;
 	/** Documented: persists a custom session entry (`appendEntry("type", data)`). Display behavior is not documented. */

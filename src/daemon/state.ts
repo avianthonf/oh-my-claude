@@ -17,6 +17,7 @@ import { EventRing, summarize } from "./ring.ts";
 import { scanStored, storedPage } from "./stored.ts";
 import { listSubagents, readSubagent, scanSubagents, type ScanMemo } from "./subagents.ts";
 import { type DeliveryMode, initialFacts, type RunFacts, type RunSignal, type RunState, type RunView, step, view } from "./run-state.ts";
+import { planActionOf } from "./plan-message.ts";
 import { TmuxPane } from "./tmux.ts";
 import { WrapTarget } from "./wrap.ts";
 import {
@@ -85,6 +86,8 @@ interface Live {
 	run: RunFacts;
 	runState: RunState;
 	runStale: boolean;
+	/** The chat whose message started or joined the current run; its completion is logged as sent to that chat. */
+	runChat?: string;
 	watch?: RunWatch;
 }
 
@@ -468,7 +471,8 @@ export class Daemon {
 		this.#inflight++;
 		try {
 			const pre = sessionScoped ? this.#live.get(sid) : undefined;
-			if (pre) this.#attachChat(pre, call.chat, call.args.plan);
+			const leaving = call.op === "sessions" && (call.args.action === "close" || call.args.action === "detach");
+			if (pre && !leaving) this.#attachChat(pre, call.chat, call.args.plan);
 			data = await this.#op(call);
 		} catch (e) {
 			ok = false;
@@ -479,6 +483,10 @@ export class Daemon {
 			setTimeout(() => this.#checkDrain(), 0);
 		}
 		audit(this.layout.audit, { chat: call.chat, op: call.op, sessionId: call.args.sessionId, ok, error });
+		if (ok && sessionScoped && isExtraAction(call.op, call.args)) {
+			const l = this.#live.get(sid);
+			if (l) this.#log(l, `Claude (chat ${call.chat}) ran: ${call.op} ${shortArgs(call.args)}`);
+		}
 		const env: Envelope = { ok, chat: call.chat, inbox: this.chats.drain(call.chat) };
 		if (ok) env.data = data;
 		else env.error = error;
@@ -507,11 +515,11 @@ export class Daemon {
 			case "sessions":
 				return this.#sessions(call.chat, a);
 			case "message":
-				return this.#message(a);
+				return this.#message({ ...a, chat: call.chat });
 			case "status":
 				return this.#status(a);
 			case "send":
-				return this.#send(a);
+				return this.#send({ ...a, chat: call.chat });
 			case "control":
 				return this.#control(a);
 			case "events":
@@ -600,6 +608,7 @@ export class Daemon {
 		const l = this.#live.get(sessionId);
 		if (!l) return { sessionId };
 		l.attached.add(chat);
+		this.#notifyChanged(l);
 		return this.#info(l);
 	}
 
@@ -703,14 +712,27 @@ export class Daemon {
 
 	/**
 	 * The conversation path (§4.1): delivers `text` and waits up to MAX_WAIT_MS for the run to leave `running`.
-	 * While omp shows an ask dialog, the text is typed into the dialog as the answer instead.
+	 * While omp shows an ask dialog, the text is typed into the dialog as the answer instead. While a plan review
+	 * is open, text requests changes and approve:true approves (keep, compact or execute).
 	 */
 	async #message(a: Record<string, unknown>): Promise<unknown> {
 		const l = this.#get(a.sessionId);
+		const chat = String(a.chat);
 		const ask = l.pendingUi.find((p) => p.kind === "screen_prompt");
+		const review = l.pendingUi.find((p) => p.kind === "plan_review");
 		let runId: number;
-		if (ask) {
+		if (review) {
+			const act = planActionOf(a, chat);
+			await this.#answer({ sessionId: l.sessionId, requestId: review.requestId, value: { choice: act.choice, feedback: act.feedback } });
+			this.#signal(l, { t: "message", mode: "prompt" });
+			l.runChat = chat;
+			runId = l.run.runId;
+			this.#log(l, act.notice);
+		} else if (a.approve !== undefined) {
+			throw new Error("approve applies only while a plan review is pending");
+		} else if (ask) {
 			await this.#answer({ sessionId: l.sessionId, requestId: ask.requestId, value: `${String(a.text)}\r` });
+			l.runChat = chat;
 			runId = l.run.runId;
 		} else {
 			runId = ((await this.#send({ ...a, mode: a.mode ?? "prompt" })) as { runId: number }).runId;
@@ -719,12 +741,15 @@ export class Daemon {
 		return v.state === "running" ? { ...v, next: `call status with runId ${runId} (wait_ms up to ${MAX_WAIT_MS}) for the reply` } : v;
 	}
 
+	/** Claude's messages enter omp's transcript as the user prompt, labelled with the chat (§3). */
 	async #send(a: Record<string, unknown>): Promise<unknown> {
 		const l = this.#get(a.sessionId);
 		const mode = String(a.mode ?? "prompt") as DeliveryMode;
-		const text = String(a.text);
+		const chat = typeof a.chat === "string" ? a.chat : undefined;
+		const text = chat ? `[Claude · chat ${chat}] ${String(a.text)}` : String(a.text);
 		// The run starts (or is joined) when the message is accepted, before omp reports anything.
 		this.#signal(l, { t: "message", mode });
+		if (chat) l.runChat = chat;
 		const runId = l.run.runId;
 		if (l.ext) {
 			await this.#call(l, { type: "x_deliver", message: text, mode });
@@ -732,6 +757,16 @@ export class Daemon {
 		}
 		await this.#typeInto(l, text);
 		return { delivered: true, mode: "prompt", routed: "pty", runId };
+	}
+
+	/** A one-line, display-only entry persisted in the session transcript (kept out of the model's context). */
+	#log(l: Live, text: string): void {
+		if (!l.ext) return;
+		try {
+			this.#sendCmd(l, { type: "x_log", text });
+		} catch {
+			// Extension went away between the check and the send; nothing to show.
+		}
 	}
 
 	async #control(a: Record<string, unknown>): Promise<unknown> {
@@ -994,6 +1029,10 @@ export class Daemon {
 				op: "run_state", sessionId: l.sessionId, runId: v.runId, from: l.runState, state: v.state, signal: sig.t,
 				liveSubagents: v.liveSubagents, ...(v.stale ? { stale: true } : {}), ...(v.failure ? { failure: v.failure } : {}),
 			});
+			if (v.state === "completed" && l.runState !== "completed" && l.runChat) {
+				this.#log(l, `→ sent to Claude (chat ${l.runChat}), run ${v.runId}`);
+				l.runChat = undefined;
+			}
 			l.runState = v.state;
 			l.runStale = v.stale === true;
 		}
@@ -1168,6 +1207,21 @@ function newLive(sessionId: string, cwd: string): Live {
 	return { sessionId, cwd, busy: null, pendingUi: [], attached: new Set(), ring: new EventRing(), replies: new Map(), run: initialFacts(Date.now()), runState: "completed", runStale: false };
 }
 
+/** Extra-tool actions shown in the session transcript (§3); the conversation tools and pure reads are not. */
+function isExtraAction(op: string, args: Record<string, unknown>): boolean {
+	if (op === "sessions") return args.action === "takeover";
+	if (op === "control") return args.action !== "screen" && args.modeAction !== "get";
+	if (op === "agents") return args.action === "message" || args.action === "cancel";
+	return ["exec", "answer", "link", "rpc_raw"].includes(op);
+}
+
+/** The call's arguments without routing fields, as one short line. */
+function shortArgs(args: Record<string, unknown>): string {
+	const { chat: _c, sessionId: _s, ...rest } = args;
+	const s = JSON.stringify(rest);
+	return s.length > 120 ? `${s.slice(0, 120)}…` : s;
+}
+
 /** Plain text of an `ask` tool call: its form HTML without tags, or its question fields; capped. */
 function questionText(args: unknown): string | undefined {
 	if (!args || typeof args !== "object") return undefined;
@@ -1182,8 +1236,8 @@ function describePending(pending: PendingUi[]): string[] {
 	return pending.map((p) => {
 		switch (p.kind) {
 			case "plan_review": {
-				const choices = p.choices.filter((c) => !c.disabled).map((c) => `"${c.id}" (${c.label})`).join(", ");
-				return `omp wrote a plan${p.title ? ` "${p.title}"` : ""}${p.planPath ? ` at ${p.planPath}` : ""} and waits for approval. Answer with the answer tool, requestId ${p.requestId}, value one of ${choices}. The answer tool needs the user's approval each time.`;
+				const others = p.choices.filter((c) => !c.disabled && !["keep", "compact", "execute", "refine"].includes(c.id)).map((c) => `"${c.id}"`);
+				return `omp wrote a plan${p.title ? ` "${p.title}"` : ""}${p.planPath ? ` at ${p.planPath}` : ""} and waits for approval. Reply with message: text to request changes, or approve:true to approve (how: keep (default), compact or execute).${others.length ? ` Other choices (${others.join(", ")}) need the answer tool, requestId ${p.requestId}, which needs the user's approval each time.` : ""}`;
 			}
 			case "screen_prompt": {
 				const q = p.question ?? p.screen.split("\n").map((s) => s.trim()).filter(Boolean).slice(-6).join(" / ");
@@ -1198,6 +1252,8 @@ function describePending(pending: PendingUi[]): string[] {
 /** The run signal an extension event carries; anything else is plain activity. */
 function runSignalOf(ev: SessionEvent): RunSignal {
 	const o = ev as Record<string, unknown>;
+	// Our own display-only notice rows (x_log, attach/detach) are not omp activity: they must not reopen a run.
+	if ((o.message as { customType?: unknown } | undefined)?.customType === "oh-my-claude") return { t: "tick" };
 	switch (ev.type) {
 		case "busy":
 			return { t: "busy", busy: o.busy === true };

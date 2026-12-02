@@ -32,11 +32,11 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 14. [done] The extension loads at most once per omp process (daemon `-e` plus the installed plugin): a process-wide guard symbol; the first copy wins. (added 2026-12-02)
 15. [done] Plugin updates replace the daemon safely. Daemon and extension compute a content hash of the installed src/ tree. A hello carrying the installed hash, differing from the running daemon's, starts a drain: new spawns are refused ("daemon updating to new oh-my-claude code, retry in a moment"); the daemon waits until no request is in flight and no spawned session is busy, notifies attached chats, records spawned sessions in restore.json and exits; the next daemon restores them with --restore and reattaches their chats. (added 2026-12-02)
 
-## 3. Everything visible inside omp [todo]
+## 3. Everything visible inside omp [done 2026-12-02: prompts carry "[Claude · chat <id>] "; one-line display-only rows (omp `excludeFromContext` custom messages, kept out of the model's context) for "→ sent to Claude (chat X), run N", attach/detach, plan approvals/feedback via message, and "Claude (chat X) ran: <tool> <args>" for control/exec/agents/answer/link/rpc_raw/takeover; verified live on `omp --resume` by test/e2e/visibility.e2e.test.ts]
 - Every message Claude sends to an omp session, and every reply omp sends back to Claude, appears in that omp session's own transcript as it happens, labelled with the chat (e.g. "Claude (chat omc-test): …").
 - These are persisted as session entries, so `omp --resume` in that folder (or any later resume) shows the full Claude ↔ omp exchange, not just the "chats attached" notice.
 - Attach/detach, plan approvals Claude gave, and the actions Claude took through extra tools are shown too, briefly.
-- (clarified 2026-12-02, pending Af) Claude's messages carry the label in the prompt text itself, as the prefix "[Claude · chat <id>] ", so the model sees who is speaking and no duplicate entry is needed. Non-prompt items (attach/detach, approvals, extra-tool actions) need display-only persisted entries; whether those render on `--resume` must be verified first.
+- (clarified 2026-12-02, confirmed by the resume E2E) Claude's messages carry the label in the prompt text itself, as the prefix "[Claude · chat <id>] ", so the model sees who is speaking and no duplicate entry is needed. Non-prompt items (attach/detach, approvals, extra-tool actions) are display-only persisted entries; they render on `--resume` (omp 19.3.0).
 
 ## 4. Conversation-first model [todo]
 The product is a three-way conversation: Af ↔ Claude (in Claude), Af ↔ omp (in omp), Claude ↔ omp (through this tool). To Claude, omp is a subagent: Claude messages it and receives its reply when it has fully finished. Claude must never take omp's place.
@@ -45,6 +45,7 @@ The product is a three-way conversation: Af ↔ Claude (in Claude), Af ↔ omp (
 - `message {session, text}`: send a message to omp as the user. Waits up to the call limit (about 45 s). If omp completes in that time, returns the reply. Otherwise returns `state: running` and the reply arrives through `status`.
 - `status {session, wait?}`: returns the session state, and the reply when the state is `completed`. `wait` long-polls up to the call limit.
 - Opening a session and listing sessions (needed to have a conversation at all).
+- A plan review is a conversation turn (decided by Af 2026-12-02): while one is pending, `message {text}` requests changes with that text as feedback, and `message {approve: true, how?: "keep"|"compact"|"execute"}` approves (default "keep"). save, reject, tiers/role and every other choice stay in the approval-gated `answer`. `status` says so in `howToAnswer`.
 - Opening a session spawns a process and needs no approval; this is a deliberate decision, not a read-only claim. (clarified 2026-12-02)
 
 ### 4.2 Session state machine [done 2026-12-02: src/daemon/run-state.ts (reducer + unit tests), `status` tool, `send` returns runId, `run_state` transitions in the audit log; live E2E test/e2e/run-state.e2e.test.ts covers a background subagent, the parked case and run identity]

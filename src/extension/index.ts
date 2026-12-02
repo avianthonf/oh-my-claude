@@ -207,6 +207,8 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 				return;
 			}
 			case "welcome":
+				// A (re)loaded extension learns who is attached without re-logging it, so later diffs are right.
+				attachedKey ??= frame.attachedChats.join(",");
 				flushQueued();
 				announcePendingPlanReview(ctx);
 				for (const start of openAsks.values()) emit("tool_execution_start", start);
@@ -229,17 +231,21 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 	};
 
 	/**
-	 * Puts attachment changes into session context without starting a turn, and shows the notice immediately:
-	 * `display: true` with `nextTurn` is not rendered at once (omp://extensions.md), so the visible copy goes
-	 * through `appendEntry`, while `sendMessage` keeps the model's context up to date.
+	 * Puts attachment changes into session context without starting a turn (`nextTurn`, not drawn), and shows each
+	 * attach/detach as a display-only persisted row (`excludeFromContext`), so `--resume` shows it too.
 	 */
 	const announceAttached = (chats: string[]): void => {
 		const key = chats.join(",");
 		if (key === attachedKey) return;
+		const before = attachedKey ? attachedKey.split(",") : [];
 		attachedKey = key;
 		const content = `[oh-my-claude] chats attached: ${chats.join(", ") || "none"}`;
-		pi.sendMessage?.({ customType: "oh-my-claude", content, display: true }, { deliverAs: "nextTurn" });
-		pi.appendEntry?.("oh-my-claude", { content });
+		pi.sendMessage?.({ customType: "oh-my-claude", content, display: false }, { deliverAs: "nextTurn" });
+		const changes = [
+			...chats.filter((c) => !before.includes(c)).map((c) => `Claude (chat ${c}) attached`),
+			...before.filter((c) => !chats.includes(c)).map((c) => `Claude (chat ${c}) detached`),
+		];
+		for (const text of changes) pi.sendMessage?.({ customType: "oh-my-claude", content: text, display: true, excludeFromContext: true });
 	};
 
 	const emit = (type: string, event: unknown): void => {

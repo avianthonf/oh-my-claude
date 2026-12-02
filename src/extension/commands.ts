@@ -14,7 +14,7 @@ type KnownType =
 	| "set_model" | "set_thinking_level" | "compact" | "get_subagents" | "get_subagent_messages"
 	| "steer_subagent" | "cancel_subagent" | "get_available_commands" | "abort_and_restore_queue"
 	| "x_deliver" | "x_plan_resolve" | "x_mode_set" | "x_mode_get" | "x_run_command"
-	| "x_set_editor_text" | "x_notice" | "x_shutdown" | "x_screen"
+	| "x_set_editor_text" | "x_notice" | "x_log" | "x_shutdown" | "x_screen"
 	| "x_open_plan_review" | "x_queue_snapshot";
 
 const unsupported = (error: string): CommandResult => ({ success: false, error, unsupported: true });
@@ -189,6 +189,11 @@ export async function executeCommand(input: Command | RawCommand, pi: OmpPi, ctx
 				return { success: true };
 			case "x_notice":
 				ctx.ui.notify(cmd.text, "info");
+				return { success: true };
+			case "x_log":
+				// Drawn and persisted, never sent to the model (omp: excludeFromContext on custom_message).
+				if (!pi.sendMessage) return unsupported("sendMessage is not exposed by this omp build");
+				pi.sendMessage({ customType: "oh-my-claude", content: cmd.text, display: true, excludeFromContext: true });
 				return { success: true };
 			case "x_shutdown":
 				ctx.shutdown();

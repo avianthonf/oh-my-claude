@@ -161,6 +161,7 @@ export type XCommand =
 	| { type: "x_run_command"; text: string }
 	| { type: "x_set_editor_text"; text: string }
 	| { type: "x_notice"; text: string }
+	| { type: "x_log"; text: string }
 	| { type: "x_shutdown" }
 	| { type: "x_screen" }
 	| { type: "x_open_plan_review" }

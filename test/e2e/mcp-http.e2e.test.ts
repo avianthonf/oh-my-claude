@@ -99,7 +99,7 @@ describe.skipIf(!process.env.OMC_E2E)("MCP client over the real HTTP /mcp", () =
 		expect(idleDuringTurn).toBe(false);
 		const answered = ok<{ state: string; howToAnswer?: string[] }>(await sent);
 		expect(answered.state).toBe("waiting");
-		expect(answered.howToAnswer?.[0]).toContain("answer tool");
+		expect(answered.howToAnswer?.[0]).toContain("approve:true");
 
 		// keep: resolve natively; the session's extension stays bound (no rebinding hello).
 		ok(await mcp.call("answer", { sessionId: sid, requestId: review.requestId, value: { choice: "keep" } }));
