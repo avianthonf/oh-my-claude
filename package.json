@@ -1,0 +1,27 @@
+{
+	"name": "oh-my-claude",
+	"version": "0.1.0",
+	"description": "Give Claude (claude.ai and Claude Code) full control of omp sessions over MCP.",
+	"type": "module",
+	"private": true,
+	"engines": { "bun": ">=1.4.0" },
+	"bin": {
+		"oh-my-claude": "./src/cli.ts"
+	},
+	"omp": {
+		"extensions": ["./src/extension/index.ts"]
+	},
+	"scripts": {
+		"check": "tsc --noEmit -p .",
+		"test": "bun test"
+	},
+	"dependencies": {
+		"@modelcontextprotocol/sdk": "^1.20.0",
+		"@xterm/headless": "^5.5.0",
+		"zod": "^3.25.0"
+	},
+	"devDependencies": {
+		"@types/bun": "latest",
+		"typescript": "^5.9.0"
+	}
+}

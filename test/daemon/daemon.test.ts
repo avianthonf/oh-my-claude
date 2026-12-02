@@ -1,0 +1,206 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { type Running, readOrCreateToken, startDaemon } from "../../src/daemon/main.ts";
+import { Daemon } from "../../src/daemon/state.ts";
+import {
+	type ClientFrame,
+	encode,
+	type HelloFrame,
+	LineDecoder,
+	PROTOCOL_VERSION,
+	paths,
+} from "../../src/protocol.ts";
+
+/** Shape of the `events` op result this file reads; the daemon produces it, so the cast is at a trusted boundary. */
+interface EventsData {
+	cursor: number;
+	events: { ev: { type: string; message?: { content: { text: string }[] } } }[];
+}
+
+const roots: string[] = [];
+const running: Running[] = [];
+
+function newRoot(): string {
+	const root = mkdtempSync("/tmp/omc-");
+	roots.push(root);
+	return root;
+}
+
+afterEach(async () => {
+	for (const r of running.splice(0)) {
+		await r.daemon.shutdown();
+		await r.done;
+	}
+	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+interface Conn {
+	send(frame: unknown): void;
+	next(): Promise<unknown>;
+	closed: Promise<void>;
+	end(): void;
+}
+
+/** JSONL client over the daemon's unix socket. Writes queue until the socket accepts them. */
+async function connect(path: string): Promise<Conn> {
+	const frames: unknown[] = [];
+	const waiters: ((f: unknown) => void)[] = [];
+	const dec = new LineDecoder();
+	const txt = new TextDecoder();
+	const closed = Promise.withResolvers<void>();
+	const out: Uint8Array[] = [];
+	let sock: { write(b: Uint8Array): number; end(): void } | undefined;
+	const flush = () => {
+		while (out.length > 0 && sock) {
+			const head = out[0] as Uint8Array;
+			const n = sock.write(head);
+			if (n < head.length) {
+				out[0] = head.subarray(Math.max(n, 0));
+				return;
+			}
+			out.shift();
+		}
+	};
+	sock = await Bun.connect({
+		unix: path,
+		socket: {
+			data(_s, bytes) {
+				for (const f of dec.push(txt.decode(bytes))) {
+					const w = waiters.shift();
+					if (w) w(f);
+					else frames.push(f);
+				}
+			},
+			drain() {
+				flush();
+			},
+			close() {
+				closed.resolve();
+			},
+			error() {
+				closed.resolve();
+			},
+		},
+	});
+	return {
+		send(frame) {
+			out.push(new TextEncoder().encode(encode(frame)));
+			flush();
+		},
+		next: () => (frames.length > 0 ? Promise.resolve(frames.shift()) : new Promise((r) => waiters.push(r))),
+		closed: closed.promise,
+		end: () => sock?.end(),
+	};
+}
+
+function start(root: string, graceMs = 60_000): Running {
+	const r = startDaemon({ root, graceMs });
+	if (!r) throw new Error("daemon lock already held");
+	running.push(r);
+	return r;
+}
+
+function hello(sessionId: string, cwd: string): HelloFrame {
+	return { t: "hello", proto: PROTOCOL_VERSION, pid: process.pid, sessionId, cwd, reach: {} };
+}
+
+describe("single instance", () => {
+	test("second daemon on the same root gets no lock", () => {
+		const root = newRoot();
+		start(root);
+		expect(startDaemon({ root, graceMs: 60_000 })).toBeNull();
+	});
+});
+
+describe("client auth", () => {
+	test("wrong token is disconnected; right token gets a result envelope", async () => {
+		const root = newRoot();
+		start(root);
+		const layout = paths(root);
+		const token = readOrCreateToken(layout.secrets);
+
+		const bad = await connect(layout.socket);
+		bad.send({ t: "client", proto: PROTOCOL_VERSION, token: "not-the-token" });
+		await bad.closed;
+
+		const good = await connect(layout.socket);
+		good.send({ t: "client", proto: PROTOCOL_VERSION, token });
+		good.send({ t: "call", id: "1", chat: "c1", op: "events", args: { sessionId: "nope" } });
+		const frame = (await good.next()) as ClientFrame;
+		expect(frame.t).toBe("result");
+		expect(frame.id).toBe("1");
+		expect(frame.envelope.ok).toBe(false);
+		expect(frame.envelope.error).toContain("nope");
+		good.end();
+	});
+});
+
+describe("event cursor long-poll", () => {
+	test("a waiting events call returns as soon as a newer event arrives", async () => {
+		const root = newRoot();
+		const layout = paths(root);
+		mkdirSync(layout.root, { recursive: true });
+		const daemon = new Daemon(layout, 60_000);
+		daemon.attachExt(hello("s1", "/"), { send() {} });
+
+		const first = await daemon.handle({ t: "call", id: "a", chat: "c", op: "events", args: { sessionId: "s1" } });
+		expect(first.ok).toBe(true);
+		const cursor = (first.data as EventsData).cursor;
+
+		// The waiter registers synchronously inside handle(); the event pushed next wakes it.
+		const pending = daemon.handle({
+			t: "call",
+			id: "b",
+			chat: "c",
+			op: "events",
+			args: { sessionId: "s1", cursor, wait_ms: 5000, detail: "full" },
+		});
+		daemon.onExtFrame("s1", { t: "evt", seq: 1, ev: { type: "busy", busy: true } });
+		const res = await pending;
+		const data = res.data as EventsData;
+		expect(data.events.map((e) => e.ev.type)).toEqual(["busy"]);
+		await daemon.shutdown();
+	});
+});
+
+describe("grace shutdown", () => {
+	test("undelivered inbox survives shutdown and the next start", async () => {
+		const root = newRoot();
+		const layout = paths(root);
+		mkdirSync(layout.root, { recursive: true });
+		// graceMs 0: with no sessions and no clients the daemon shuts itself down straight away.
+		const first = new Daemon(layout, 0);
+		first.chats.notify("chatA", { from: "daemon", text: "pending note" });
+		await first.done;
+
+		const second = new Daemon(layout, 60_000);
+		const items = second.chats.drain("chatA");
+		expect(items.map((i) => i.text)).toEqual(["pending note"]);
+		await second.shutdown();
+	});
+});
+
+describe("large frames", () => {
+	test("a >1 MB event crosses the socket intact to a client", async () => {
+		const root = newRoot();
+		start(root);
+		const layout = paths(root);
+		const token = readOrCreateToken(layout.secrets);
+		const big = "x".repeat(1_500_000);
+
+		const ext = await connect(layout.socket);
+		ext.send(hello("big", "/tmp"));
+		await ext.next();
+		ext.send({ t: "evt", seq: 1, ev: { type: "message_end", message: { content: [{ type: "text", text: big }] } } });
+
+		const cli = await connect(layout.socket);
+		cli.send({ t: "client", proto: PROTOCOL_VERSION, token });
+		cli.send({ t: "call", id: "1", chat: "c1", op: "events", args: { sessionId: "big", cursor: 0, wait_ms: 5000, detail: "full" } });
+		const frame = (await cli.next()) as ClientFrame;
+		expect(frame.envelope.ok).toBe(true);
+		const data = frame.envelope.data as EventsData;
+		expect(data.events[0]?.ev.message?.content[0]?.text === big).toBe(true);
+		ext.end();
+		cli.end();
+	});
+});
