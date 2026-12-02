@@ -67,8 +67,6 @@ describe.skipIf(!process.env.OMC_E2E)("plugin update", () => {
 		const sid = data<{ sessionId: string }>(
 			await client.call("chatA", "sessions", { action: "open", cwd, plan: false }),
 		).sessionId;
-		// This omp may start in plan mode, where the bash turn would end at once; the test needs a real busy turn.
-		data(await client.call("chatA", "control", { sessionId: sid, action: "mode", mode: "plan", modeAction: "exit" }));
 		data(
 			await client.call("chatA", "send", {
 				sessionId: sid,

@@ -55,7 +55,6 @@ type Deferred<T> = PromiseWithResolvers<T>;
 
 interface Spawn {
 	pty: PtyChild;
-	plan: boolean;
 	bound: Deferred<string>;
 }
 
@@ -194,7 +193,7 @@ export class Daemon {
 			for (const r of entries) {
 				try {
 					await waitLeaseFree(this.#ompBin(), r.sessionId);
-					const id = await this.#spawn(["--restore", r.sessionId], r.cwd, false);
+					const id = await this.#spawn(["--restore", r.sessionId], r.cwd, undefined);
 					const l = this.#live.get(id);
 					if (!l) continue;
 					for (const c of r.attached) l.attached.add(c);
@@ -261,7 +260,6 @@ export class Daemon {
 			l.pty = pending.pty;
 			l.spawnToken = h.spawnedBy;
 			pending.bound.resolve(h.sessionId);
-			if (pending.plan) this.#call(l, { type: "x_mode_set", mode: "plan", action: "enter" }).catch(() => {});
 		}
 		this.#cancel();
 		audit(this.layout.audit, {
@@ -599,7 +597,7 @@ export class Daemon {
 		const hadPlanReview = l.pendingUi.some((p) => p.kind === "plan_review");
 		this.#sendCmd(l, { type: "x_shutdown" });
 		await waitLeaseFree(this.#ompBin(), id);
-		const newId = await this.#spawn(["--restore", id], cwd, false);
+		const newId = await this.#spawn(["--restore", id], cwd, undefined);
 		const nl = this.#live.get(newId);
 		let note = "session restored in a daemon PTY; use link for the collab control link";
 		if (nl) {
@@ -616,13 +614,17 @@ export class Daemon {
 		return { sessionId: newId, note };
 	}
 
-	async #spawn(args: string[], cwd: string, plan: boolean): Promise<string> {
+	/**
+	 * Starts omp on a PTY and waits for its extension. `plan` true/false sets plan mode explicitly before returning,
+	 * since omp's own `plan.defaultOnStartup` may start it in either mode; undefined leaves omp's choice (restores).
+	 */
+	async #spawn(args: string[], cwd: string, plan: boolean | undefined): Promise<string> {
 		if (this.#draining) throw new Error("daemon updating to new oh-my-claude code, retry in a moment");
 		const token = randomUUID();
 		this.#cancel(); // a pending spawn keeps the daemon up until the child connects or fails
 		const bound = Promise.withResolvers<string>();
 		const pty = new PtyChild([this.#ompBin(), "-e", EXTENSION_ENTRY, ...args], { cwd, env: { ...childEnv(), [SPAWN_TOKEN_ENV]: token } });
-		this.#spawns.set(token, { pty, plan, bound });
+		this.#spawns.set(token, { pty, bound });
 		pty.exited.then(() => this.#onPtyExit(pty));
 		audit(this.layout.audit, { op: "pty_spawn", pid: pty.pid, token });
 		const timer = setTimeout(
@@ -630,7 +632,14 @@ export class Daemon {
 			SPAWN_TIMEOUT_MS,
 		);
 		try {
-			return await bound.promise;
+			const sessionId = await bound.promise;
+			if (plan !== undefined) {
+				const l = this.#get(sessionId);
+				const modes = await this.#call(l, { type: "x_mode_get" });
+				const active = JSON.stringify(modes ?? {}).includes('"plan":{"status":"active"');
+				if (active !== plan) await this.#call(l, { type: "x_mode_set", mode: "plan", action: plan ? "enter" : "exit" });
+			}
+			return sessionId;
 		} catch (e) {
 			await pty.stop();
 			throw e;
