@@ -1,81 +1,119 @@
 # oh-my-claude
 
-Gives Claude (claude.ai and Claude Code) control of live omp sessions over MCP: read screens, send prompts, answer dialogs, run shell jobs, and attach to sessions from a phone or another machine. It runs as an omp extension plus a local session daemon, with an optional tailnet/Funnel server for remote access.
+Control [omp (Oh My Pi)](https://github.com/can1357/oh-my-pi) from Claude: from claude.ai (web, desktop, phone) or from Claude Code. Claude can open omp sessions in any folder, send messages, review and approve plans, change models and settings, run commands, read subagents and get a live watch link.
 
-## Install
+It's one omp plugin. While at least one omp window is open, a small background helper runs and is reachable by Claude. When you close the last omp window, it shuts down, including the remote connection.
 
-Install the omp plugin:
+## Quick start
+
+You only do this once. Steps 1–3 happen in your terminal on the machine that runs omp. Step 4 happens on claude.ai.
+
+### 1. Install the plugin
 
 ```sh
 omp plugin install github:avianthonf/oh-my-claude
 ```
 
-That one command also writes the `oh-my-claude` launcher to `~/.local/bin` (omp initializes the plugin's extension during install). The launcher runs the CLI with omp's embedded Bun, so nothing else needs installing. If `~/.local/bin` is not on your PATH, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. If the launcher is ever missing, run `~/.omp/plugins/node_modules/.bin/oh-my-claude install-launcher`.
+This also installs an `oh-my-claude` command in `~/.local/bin`. If your shell can't find it, add that folder to your PATH (zsh shown):
 
-To also route interactive omp through the wrapper (optional), run:
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && export PATH="$HOME/.local/bin:$PATH"
+oh-my-claude remote status        # should print: remote: disabled … sidecar: stopped
+```
+
+Recommended: let Claude fully control every omp window you open, including slash commands and dialogs:
 
 ```sh
 oh-my-claude install-shim
 ```
 
-`install-shim` writes an `omp` shim and the `oh-my-claude` launcher to `~/.local/bin`. Use `--dir` to choose another directory. It refuses to overwrite a file that is not an oh-my-claude file.
+Open a **new** terminal afterwards so plain `omp` goes through the shim.
 
-## Connect claude.ai
+> **Updating:** run the same `omp plugin install …` command again, then close all omp windows, wait about 10 seconds, and open omp again.
 
-1. Enable remote access on the machine that runs omp:
+### 2. Get the remote helper (sidecar)
 
-   ```sh
-   oh-my-claude remote setup
-   ```
+Until the first signed release is published, build it locally. You need Go; this uses Nix to get it temporarily:
 
-   Setup downloads and verifies the sidecar (`omc-tsnet`), starts it, and prints a Tailscale login URL if needed. If the output reports a fix, apply it in the Tailscale admin console:
-   - HTTPS certificates: https://login.tailscale.com/admin/dns
-   - Funnel permission: add this to the ACL at https://login.tailscale.com/admin/acls/file
-     ```json
-     "nodeAttrs": [{"target": ["autogroup:member"], "attr": ["funnel"]}]
-     ```
+```sh
+cd ~/Projects/oh-my-claude/sidecar && nix shell nixpkgs#go -c sh -c 'CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$HOME/.omp/oh-my-claude/bin/omc-tsnet" .'; cd -
+"$HOME/.omp/oh-my-claude/bin/omc-tsnet"     # prints: usage: omc-tsnet serve|client [flags]
+```
 
-   Re-run `oh-my-claude remote setup` after applying a fix. When ready, setup prints the connector URL.
+(Change the first path to wherever you cloned this repo. Once signed releases exist, `remote setup` downloads and verifies the sidecar for you and this step disappears.)
 
-2. Pair claude.ai with this machine:
+### 3. Turn on remote access
 
+```sh
+oh-my-claude remote setup
+```
+
+- **First time:** it prints `sign in: https://login.tailscale.com/…`. Open it, sign in to Tailscale (a free account is fine) and approve the node `oh-my-claude`. You only do this once, because the login is saved.
+- **If it prints a fix,** do it, then run `remote setup` again:
+  - `https_disabled`: open https://login.tailscale.com/admin/dns and click **Enable HTTPS**.
+  - `funnel_not_allowed`: open https://login.tailscale.com/admin/acls/file and **add** this block (don't replace the file), then save:
+    ```json
+    "nodeAttrs": [{"target": ["autogroup:member"], "attr": ["funnel"]}]
+    ```
+- **Done when** it prints `ready: connector URL https://oh-my-claude.<your-tailnet>.ts.net/mcp`. Copy that URL. It never changes.
+
+### 4. Add the connector on claude.ai
+
+1. **Open an omp window and keep it open.** Claude can only reach omp while at least one omp window is running.
+2. Get a one-time code, which is valid for 10 minutes:
    ```sh
    oh-my-claude remote pair
    ```
+3. On **claude.ai in a browser** (connectors can't be added from the phone app): **Settings → Connectors → Add custom connector**. Paste the URL from step 3 and choose:
 
-   This prints a six-word code that works once within 10 minutes. Five failed attempts lock pairing for 15 minutes.
+   | Setting | Choose |
+   |---|---|
+   | Authentication | **Sign in now** |
+   | OAuth client | **Register automatically** (not "Use Claude's published identity") |
+   | Request headers | leave empty |
+   | Transport | **Streamable HTTP** |
 
-3. In claude.ai, add a connector with this URL, replacing `<tailnet>` with your tailnet name:
+4. Click **Connect**. On the page that opens, type the 6-word code, leave all three permissions ticked, and click **Authorize**. Your omp window shows `Claude connector authorized: …`.
+5. **Start a new Claude chat** so the tools load, and ask Claude to list your omp sessions.
 
-   ```
-   https://oh-my-claude.<tailnet>.ts.net/mcp
-   ```
+That's it. The connector now works from claude.ai web, desktop and the phone app whenever an omp window is open.
 
-   On the consent page, enter the pairing code. The three scopes (`omc:read`, `omc:control`, `omc:exec`) are pre-checked; untick any you do not want to grant.
+### Claude Code (optional)
 
-## Connect Claude Code
-
-**Same machine.** Register the local server:
+**Same machine as omp:**
 
 ```sh
 claude mcp add omp -- oh-my-claude mcp
 ```
 
-This needs `oh-my-claude` on your PATH (see Install).
+There's no token or login: it talks to the local helper directly.
 
-**Remote machine.** This path needs **Bun** on the machine running Claude Code, because it starts the server with `bunx`. Install Bun from https://bun.sh first. Then, on the machine that runs omp, create a tailnet bearer token:
+**A different machine:** see [Connect Claude Code from another machine](#connect-claude-code-from-another-machine).
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| Several different Tailscale login links in a row | Update the plugin (step 1). If it still happens, check `~/.omp/run/oh-my-claude/sidecar.log`. |
+| claude.ai: "Couldn't register with … sign-in service" | Make sure an omp window is open, then update the plugin and retry. Blocked requests are logged in `~/.omp/run/oh-my-claude/audit.jsonl` (`ip_blocked`). |
+| Consent page says `response_type must be code` | You're on an old version. Update the plugin, restart omp, get a new pairing code and retry. |
+| "Pairing code not accepted" | Codes work once and expire after 10 minutes. Run `oh-my-claude remote pair` again. |
+| Claude can't see the tools | Start a new chat after adding the connector, and keep an omp window open. |
+| Claude says a command is `assisted` | That omp window wasn't started through the shim. Run `oh-my-claude install-shim`, open a new terminal, and start omp again. |
+
+## Connect Claude Code from another machine
+
+This path needs **Bun** on the Claude Code machine (https://bun.sh), and that machine must be on the same Tailscale network. On the omp machine:
 
 ```sh
-oh-my-claude remote token
+oh-my-claude remote token     # shown once; copy it
 ```
 
-Copy the token (it is shown once; only its hash is stored). On the Claude Code machine:
+On the Claude Code machine:
 
 ```sh
 claude mcp add omp -e OMC_TOKEN=<token> -- bunx github:avianthonf/oh-my-claude mcp --remote oh-my-claude
 ```
-
-`--remote oh-my-claude` names the tailnet host of the server. The client starts `omc-tsnet client` and proxies MCP over it, so the Claude Code machine must be on the same tailnet and allowed by the owner's tailnet user or tag.
 
 ## Capability ladder
 
