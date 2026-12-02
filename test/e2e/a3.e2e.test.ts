@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DaemonClient } from "../../src/mcp/daemon-client.ts";
@@ -125,6 +125,21 @@ describe.skipIf(!process.env.OMC_E2E)("A3: abort, model switch, subagents, takeo
 			120_000,
 			"live session",
 		);
+		// A turn-less omp session has no file to restore from: takeover refuses and leaves the window running.
+		const early = await client.call("chatA", "sessions", { action: "takeover", sessionId: live.sessionId });
+		expect(early.ok).toBe(false);
+		expect(String(early.error)).toContain("no saved turns");
+		// Af's omp config may start in plan mode, where a one-word prompt ends in a clarifying Ask and the session stays busy.
+		data(await client.call("chatA", "rpc_raw", { sessionId: live.sessionId, frame: { type: "x_mode_set", mode: "plan", action: "exit" } }));
+		data(await client.call("chatA", "send", { sessionId: live.sessionId, text: "Reply with the single word ok." }));
+		await until(
+			async () => {
+				const s = data<{ sessions: SessionInfo[] }>(await client.call("chatA", "sessions", { action: "list" })).sessions.find((x) => x.sessionId === live.sessionId);
+				return s?.busy === false && existsSync(String(s.sessionFile)) ? s : undefined;
+			},
+			180_000,
+			"first turn saved",
+		);
 		const taken = data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "takeover", sessionId: live.sessionId }));
 		expect(taken.sessionId).toBe(live.sessionId);
 		const after = data<{ sessions: SessionInfo[] }>(await client.call("chatA", "sessions", { action: "list" })).sessions.find(
@@ -133,7 +148,11 @@ describe.skipIf(!process.env.OMC_E2E)("A3: abort, model switch, subagents, takeo
 		expect(after?.kind).toBe("spawned");
 		expect(after?.attachedChats).toContain("chatA");
 		// The old window's omp exited (x_shutdown), so the session has exactly one owner.
-		const panes = execFileSync("tmux", ["-L", tmuxName, "list-panes", "-a", "-F", "#{pane_dead} #{pane_current_command}"], { encoding: "utf8" }).trim();
+		// When omp was the window's only process, the tmux server exits with it and list-panes fails: also "no omp".
+		let panes = "";
+		try {
+			panes = execFileSync("tmux", ["-L", tmuxName, "list-panes", "-a", "-F", "#{pane_dead} #{pane_current_command}"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+		} catch {}
 		expect(panes === "" || !panes.includes("omp")).toBe(true);
 	}, 300_000);
 });

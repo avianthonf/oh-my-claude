@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { audit } from "./audit.ts";
 import { codeHash } from "../version.ts";
@@ -585,6 +585,9 @@ export class Daemon {
 		if (l.pty) throw new Error("session is already daemon-spawned");
 		if (!l.ext) throw new Error("session extension not connected");
 		const { sessionId: id, cwd } = l;
+		// omp writes the session file with its first turn; `--restore` of a turn-less session fails with "not found".
+		// Refuse before x_shutdown so the user's window keeps running.
+		if (!l.sessionFile || !existsSync(l.sessionFile)) throw new Error("takeover refused: session has no saved turns yet, so it cannot be restored; send a prompt first or open a new session");
 		// A session that has not run a turn since connecting has no busy event yet (null): ask the session.
 		const idle = l.busy === false || (l.busy === null && JSON.stringify(await this.#call(l, { type: "get_state" })).includes('"isIdle":true'));
 		if (!idle) {
@@ -644,6 +647,9 @@ export class Daemon {
 			}
 			return sessionId;
 		} catch (e) {
+			// What omp showed instead of connecting (a dialog, an error) is the only clue; keep its tail.
+			const screen = await pty.screen().catch(() => "");
+			audit(this.layout.audit, { op: "pty_spawn_failed", pid: pty.pid, error: errMsg(e), screen: screen.trimEnd().split("\n").slice(-15) });
 			await pty.stop();
 			throw e;
 		} finally {
