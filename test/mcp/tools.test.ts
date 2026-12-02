@@ -81,7 +81,7 @@ test("tools/list returns the ten tools and one call round-trips through the daem
 
 	const { tools } = await client.listTools();
 	expect(tools.map(tool => tool.name).sort()).toEqual(
-		["agents", "answer", "control", "events", "exec", "link", "rpc_raw", "send", "sessions", "status"].sort(),
+		["agents", "answer", "control", "events", "exec", "link", "message", "rpc_raw", "sessions", "status"].sort(),
 	);
 
 	const result = await client.callTool({ name: "sessions", arguments: { chat: "c1", action: "rename", name: "x" } });
@@ -163,8 +163,8 @@ test("an ambiguous sessionId prefix errors, lists candidates, and sends no call"
 test("an exact sessionId wins over prefix matching", async () => {
 	const client = await connect();
 
-	await client.callTool({ name: "send", arguments: { chat: "c1", sessionId: "abc123", text: "hi", mode: "prompt" } });
-	expect(received.map(frame => frame.op)).toEqual(["sessions", "send"]);
+	await client.callTool({ name: "status", arguments: { chat: "c1", sessionId: "abc123" } });
+	expect(received.map(frame => frame.op)).toEqual(["sessions", "status"]);
 	expect(received.at(-1)?.args?.sessionId).toBe("abc123");
 
 	await client.close();

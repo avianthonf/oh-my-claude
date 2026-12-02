@@ -122,7 +122,7 @@ export interface PlanReviewFrame {
 export type PendingUi =
 	| { requestId: string; kind: "plan_review"; title?: string; planPath?: string; planContent?: string; choices: PlanOption[]; tiers?: unknown[] }
 	| { requestId: string; kind: "select" | "confirm" | "input" | "editor" | "form" | "approval"; payload: unknown }
-	| { requestId: string; kind: "screen_prompt"; screen: string };
+	| { requestId: string; kind: "screen_prompt"; screen: string; question?: string };
 
 // ─── Contract 1 frames ────────────────────────────────────────────────────────
 
@@ -259,6 +259,7 @@ export interface ClientHello {
 export type ClientOp =
 	| "sessions"
 	| "send"
+	| "message"
 	| "status"
 	| "control"
 	| "events"

@@ -83,6 +83,12 @@ describe.skipIf(!process.env.OMC_E2E)("§4.2 run state", () => {
 		expect(v2?.reply).toContain("SECOND-RUN");
 		expect(v2?.reply).not.toContain("FINAL");
 
+		// §4.1 message: one call sends and waits; a quick reply comes back inline as run 3.
+		const m = data<RunView & { next?: string }>(await client.call("chatA", "message", { sessionId: sid, text: "Reply with exactly: THIRD-RUN" }));
+		expect(m.runId).toBe(3);
+		if (m.state === "running") expect(m.next).toContain("status");
+		else expect(m.reply).toContain("THIRD-RUN");
+
 		// The transition log is in the audit file.
 		const log = (readIfExists(join(home, "audit.jsonl")) ?? "").split("\n").filter((l) => l.includes('"op":"run_state"') && l.includes(sid));
 		console.log("transitions:\n" + log.join("\n"));

@@ -11,10 +11,12 @@ export function requiredScope(op: string, args: Record<string, unknown>): Scope 
 		case "sessions":
 			return args.action === "list" ? "omc:read" : "omc:control";
 		case "events":
+		case "status":
 			return "omc:read";
 		case "link":
 			return args.access === "view" ? "omc:read" : "omc:control";
 		case "send":
+		case "message":
 		case "control":
 		case "answer":
 		case "agents":

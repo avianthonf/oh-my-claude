@@ -367,7 +367,7 @@ export class Daemon {
 				this.#resolveRequest(l, String(o.reviewId));
 				return;
 			case "tool_execution_start":
-				if (o.toolName === "ask") this.#openAsk(l, String(o.toolCallId));
+				if (o.toolName === "ask") this.#openAsk(l, String(o.toolCallId), questionText(o.args));
 				return;
 			case "tool_execution_end":
 				if (o.toolName === "ask") this.#resolveRequest(l, String(o.toolCallId));
@@ -389,8 +389,8 @@ export class Daemon {
 	}
 
 	/** An `ask` tool is on screen: capture the screen so the answer can be checked against it before typing. */
-	#openAsk(l: Live, requestId: string): void {
-		const ui = { requestId, kind: "screen_prompt" as const, screen: "" };
+	#openAsk(l: Live, requestId: string, question: string | undefined): void {
+		const ui = { requestId, kind: "screen_prompt" as const, screen: "", ...(question ? { question } : {}) };
 		l.pendingUi.push(ui);
 		this.#signal(l, { t: "pending", pending: l.pendingUi });
 		this.#notifyAttached(l, `ask dialog ${requestId} pending; answer with the answer op`, requestId);
@@ -506,6 +506,8 @@ export class Daemon {
 		switch (call.op) {
 			case "sessions":
 				return this.#sessions(call.chat, a);
+			case "message":
+				return this.#message(a);
 			case "status":
 				return this.#status(a);
 			case "send":
@@ -697,6 +699,24 @@ export class Daemon {
 		}
 		this.#scheduleGrace();
 		this.#checkDrain();
+	}
+
+	/**
+	 * The conversation path (§4.1): delivers `text` and waits up to MAX_WAIT_MS for the run to leave `running`.
+	 * While omp shows an ask dialog, the text is typed into the dialog as the answer instead.
+	 */
+	async #message(a: Record<string, unknown>): Promise<unknown> {
+		const l = this.#get(a.sessionId);
+		const ask = l.pendingUi.find((p) => p.kind === "screen_prompt");
+		let runId: number;
+		if (ask) {
+			await this.#answer({ sessionId: l.sessionId, requestId: ask.requestId, value: `${String(a.text)}\r` });
+			runId = l.run.runId;
+		} else {
+			runId = ((await this.#send({ ...a, mode: a.mode ?? "prompt" })) as { runId: number }).runId;
+		}
+		const v = (await this.#status({ sessionId: l.sessionId, runId, wait_ms: MAX_WAIT_MS })) as RunView;
+		return v.state === "running" ? { ...v, next: `call status with runId ${runId} (wait_ms up to ${MAX_WAIT_MS}) for the reply` } : v;
 	}
 
 	async #send(a: Record<string, unknown>): Promise<unknown> {
@@ -939,7 +959,8 @@ export class Daemon {
 		if (l) this.#signal(l, { t: "tick" });
 		const facts = l?.run ?? this.#ended.get(sessionId);
 		if (!facts) throw new Error(`no live session ${sessionId}`);
-		return { sessionId, ...view(facts, Date.now()) };
+		const v = view(facts, Date.now());
+		return v.state === "waiting" && l ? { sessionId, ...v, howToAnswer: describePending(l.pendingUi) } : { sessionId, ...v };
 	}
 
 	/**
@@ -1145,6 +1166,33 @@ export class Daemon {
 
 function newLive(sessionId: string, cwd: string): Live {
 	return { sessionId, cwd, busy: null, pendingUi: [], attached: new Set(), ring: new EventRing(), replies: new Map(), run: initialFacts(Date.now()), runState: "completed", runStale: false };
+}
+
+/** Plain text of an `ask` tool call: its form HTML without tags, or its question fields; capped. */
+function questionText(args: unknown): string | undefined {
+	if (!args || typeof args !== "object") return undefined;
+	const o = args as Record<string, unknown>;
+	const raw = typeof o.html === "string" ? o.html : typeof o.question === "string" ? o.question : JSON.stringify(o.questions ?? "");
+	const text = raw.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+	return text ? text.slice(0, 1200) : undefined;
+}
+
+/** What each pending request asks, in plain words, and how to answer it. */
+function describePending(pending: PendingUi[]): string[] {
+	return pending.map((p) => {
+		switch (p.kind) {
+			case "plan_review": {
+				const choices = p.choices.filter((c) => !c.disabled).map((c) => `"${c.id}" (${c.label})`).join(", ");
+				return `omp wrote a plan${p.title ? ` "${p.title}"` : ""}${p.planPath ? ` at ${p.planPath}` : ""} and waits for approval. Answer with the answer tool, requestId ${p.requestId}, value one of ${choices}. The answer tool needs the user's approval each time.`;
+			}
+			case "screen_prompt": {
+				const q = p.question ?? p.screen.split("\n").map((s) => s.trim()).filter(Boolean).slice(-6).join(" / ");
+				return `omp asks: ${q || "(question not captured)"}. Reply with message; your text is typed into the dialog and submitted.`;
+			}
+			default:
+				return `omp shows a ${p.kind} dialog (requestId ${p.requestId}); answer it in the omp window.`;
+		}
+	});
 }
 
 /** The run signal an extension event carries; anything else is plain activity. */

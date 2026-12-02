@@ -67,14 +67,15 @@ describe.skipIf(!process.env.OMC_E2E)("MCP client over the real HTTP /mcp", () =
 		const { home } = await setupHome();
 		cleanups.push(() => teardown(home));
 		const mcp = await mcpClient(home);
-		expect((await mcp.tools()).sort()).toEqual(["agents", "answer", "control", "events", "exec", "link", "rpc_raw", "send", "sessions", "status"]);
+		expect((await mcp.tools()).sort()).toEqual(["agents", "answer", "control", "events", "exec", "link", "message", "rpc_raw", "sessions", "status"]);
 
 		const cwd = mkdtempSync(join(tmpdir(), "omc-cwd-"));
 		cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
 		cleanups.push(() => removeStoredUnder(cwd));
 
 		const sid = ok<{ sessionId: string }>(await mcp.call("sessions", { action: "open", cwd })).sessionId;
-		ok(await mcp.call("send", { sessionId: sid, text: "Plan how to create hello.txt containing hi. Keep the plan short.", mode: "prompt" }));
+		// message blocks until the run leaves running (here: the plan review makes it waiting); watch events meanwhile.
+		const sent = mcp.call("message", { sessionId: sid, text: "Plan how to create hello.txt containing hi. Keep the plan short.", mode: "prompt" });
 
 		// Events with the tracked cursor (no cursor passed), until the plan review arrives.
 		let sawBusy = false;
@@ -96,6 +97,9 @@ describe.skipIf(!process.env.OMC_E2E)("MCP client over the real HTTP /mcp", () =
 		}
 		expect(sawBusy).toBe(true);
 		expect(idleDuringTurn).toBe(false);
+		const answered = ok<{ state: string; howToAnswer?: string[] }>(await sent);
+		expect(answered.state).toBe("waiting");
+		expect(answered.howToAnswer?.[0]).toContain("answer tool");
 
 		// keep: resolve natively; the session's extension stays bound (no rebinding hello).
 		ok(await mcp.call("answer", { sessionId: sid, requestId: review.requestId, value: { choice: "keep" } }));
@@ -147,7 +151,7 @@ describe.skipIf(!process.env.OMC_E2E)("MCP client over the real HTTP /mcp", () =
 
 		// A finished turn leaves omp's suggested next prompt as ghost text in the composer.
 		ok(await mcp.call("control", { sessionId: sid, action: "mode", mode: "plan", modeAction: "exit" }));
-		ok(await mcp.call("send", { sessionId: sid, text: "Read calc.py and tell me in one sentence what bug it has. Do not fix it yet.", mode: "prompt" }));
+		ok(await mcp.call("message", { sessionId: sid, text: "Read calc.py and tell me in one sentence what bug it has. Do not fix it yet.", mode: "prompt" }));
 		let cursor = 0;
 		for (let busySeen = false, idle = false; !idle; ) {
 			const d = ok<EventsData>(await mcp.call("events", { sessionId: sid, cursor, wait_ms: 20_000 }));

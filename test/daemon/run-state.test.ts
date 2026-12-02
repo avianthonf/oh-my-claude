@@ -33,8 +33,33 @@ describe("run state", () => {
 			[30, { t: "busy", busy: false }],
 		);
 		expect(view(f, 60_000)).toMatchObject({ state: "running", liveSubagents: 1 });
-		const done = step(f, { t: "subagents", subagents: [sub("Sleeper", { exited: true, terminal: true, stopReason: "stop", grewAt: 60_000 })] }, 60_000);
-		expect(view(done, 60_000 + SETTLE_MS)).toMatchObject({ state: "completed", liveSubagents: 0, subagentNote: ["Sleeper: done"] });
+		// Finished at 60 s; the main agent consumes the result in a new turn.
+		let done = step(f, { t: "subagents", subagents: [sub("Sleeper", { exited: true, terminal: true, stopReason: "stop", grewAt: 60_000, terminalAt: 60_000 })] }, 60_000);
+		done = step(step(step(done, { t: "busy", busy: true }, 60_100), { t: "agent_end", text: "got it" }, 61_000), { t: "busy", busy: false }, 61_000);
+		expect(view(done, 61_000 + SETTLE_MS)).toMatchObject({ state: "completed", liveSubagents: 0, reply: "got it", subagentNote: ["Sleeper: done"] });
+	});
+
+	test("a finished but undelivered subagent result holds the run until the main agent's next turn, however late", () => {
+		let f = run(
+			[0, { t: "message", mode: "prompt" }],
+			[10, { t: "busy", busy: true }],
+			[20, { t: "subagents", subagents: [sub("Bg", { grewAt: 20 })] }],
+			[30, { t: "agent_end", text: "started" }],
+			[30, { t: "busy", busy: false }],
+		);
+		// The subagent finishes (parked, no session_exit) at 30 s; omp starts the main turn only 5 s later.
+		f = step(f, { t: "subagents", subagents: [sub("Bg", { terminal: true, stopReason: "stop", grewAt: 30_000, terminalAt: 30_000 })] }, 30_000);
+		for (const at of [30_000 + SETTLE_MS, 33_000, 34_999]) expect(view(f, at)).toMatchObject({ state: "running", liveSubagents: 1 });
+		f = step(f, { t: "busy", busy: true }, 35_000);
+		expect(view(f, 35_000).liveSubagents).toBe(0);
+		f = step(step(f, { t: "agent_end", text: "FINAL" }, 36_000), { t: "busy", busy: false }, 36_000);
+		expect(view(f, 36_000 + SETTLE_MS)).toMatchObject({ state: "completed", reply: "FINAL", subagentNote: ["Bg: parked"] });
+	});
+
+	test("an undelivered result is still flagged stale after STALE_MS, never a silent hang", () => {
+		let f = run([0, { t: "message", mode: "prompt" }], [10, { t: "busy", busy: true }], [30, { t: "agent_end", text: "started" }], [30, { t: "busy", busy: false }]);
+		f = step(f, { t: "subagents", subagents: [sub("Bg", { terminal: true, grewAt: 40, terminalAt: 40 })] }, 40);
+		expect(view(f, 40 + STALE_MS)).toMatchObject({ state: "running", stale: true, liveSubagents: 1 });
 	});
 
 	test("a parked subagent (finished turn, no session_exit) does not hold the run", () => {

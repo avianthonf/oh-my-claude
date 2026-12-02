@@ -21,6 +21,8 @@ export interface SubagentObs {
 	stopReason?: string;
 	/** When the file was last seen growing (ms). */
 	grewAt: number;
+	/** omp's timestamp of the last assistant record when the transcript is terminal or exited (ms). */
+	terminalAt?: number;
 }
 
 export type Failure = { kind: "process" | "provider"; message: string };
@@ -38,6 +40,9 @@ export interface RunFacts {
 	failure?: Failure;
 	/** The last terminal main-agent text of this run. */
 	reply?: string;
+	/** When the main agent last started a turn (busy true) and last ended one (terminal agent_end); 0 = never. */
+	mainStartAt: number;
+	mainEndAt: number;
 }
 
 export type DeliveryMode = "prompt" | "steer" | "follow_up" | "aside";
@@ -56,12 +61,14 @@ export type RunSignal =
 export interface RunView {
 	runId: number;
 	state: RunState;
-	/** Subagents still holding the run (no session_exit, and not parked on a finished turn). */
+	/** Subagents still holding the run: mid-turn, or finished with a result the main agent has not consumed yet. */
 	liveSubagents: number;
 	stale?: true;
 	reply?: string;
 	/** Subagents that were active during this run, with their outcome. */
 	subagentNote?: string[];
+	/** Set on waiting: each pending request in plain words, with how to answer it. */
+	howToAnswer?: string[];
 	/** Set on completed: omp gives extensions no list of its background bash jobs or services. */
 	backgroundJobs?: "not tracked";
 	pending?: unknown[];
@@ -69,12 +76,18 @@ export interface RunView {
 }
 
 export function initialFacts(now: number): RunFacts {
-	return { runId: 0, runStartedAt: now, started: false, busy: false, pending: [], subagents: [], activityAt: now };
+	return { runId: 0, runStartedAt: now, started: false, busy: false, pending: [], subagents: [], activityAt: now, mainStartAt: 0, mainEndAt: 0 };
 }
 
-/** A parked subagent (finished turn, waiting for a message) has finished its turns and does not hold the run. */
-export function subagentLive(s: SubagentObs, now: number): boolean {
-	return !s.exited && (!s.terminal || now - s.grewAt < SETTLE_MS);
+/**
+ * A subagent holds the run while mid-turn, or while its finished result is undelivered. Delivered means it finished
+ * before the main agent's last terminal agent_end (a sync result, consumed in that turn) or before the main agent's
+ * last turn start (an async result, consumed by a new turn). Parked subagents with a delivered result do not hold it.
+ */
+export function subagentLive(s: SubagentObs, f: RunFacts): boolean {
+	if (!s.exited && !s.terminal) return true;
+	const t = s.terminalAt ?? s.grewAt;
+	return !(t < f.mainEndAt || f.mainStartAt > t);
 }
 
 export function step(f: RunFacts, s: RunSignal, now: number): RunFacts {
@@ -100,12 +113,13 @@ export function step(f: RunFacts, s: RunSignal, now: number): RunFacts {
 				started: f.started || s.busy,
 				failure: s.busy && f.failure?.kind === "provider" ? undefined : f.failure,
 				activityAt: now,
+				mainStartAt: s.busy ? now : f.mainStartAt,
 			};
 		}
 		case "agent_end": {
 			const failure: Failure | undefined =
 				s.stopReason === "error" ? { kind: "provider", message: s.errorMessage ?? "provider error" } : f.failure;
-			return { ...f, reply: s.text ?? f.reply, failure, activityAt: now };
+			return { ...f, reply: s.text ?? f.reply, failure, activityAt: now, mainEndAt: now };
 		}
 		case "retry_failed":
 			return { ...f, failure: { kind: "provider", message: s.message }, activityAt: now };
@@ -129,7 +143,7 @@ export function step(f: RunFacts, s: RunSignal, now: number): RunFacts {
 
 /** Precedence when signals coincide: failed > waiting > running > completed. */
 export function view(f: RunFacts, now: number): RunView {
-	const live = f.subagents.filter((s) => subagentLive(s, now)).length;
+	const live = f.subagents.filter((s) => subagentLive(s, f)).length;
 	const base = { runId: f.runId, liveSubagents: live };
 	if (f.failure) return { ...base, state: "failed", failure: f.failure };
 	if (f.pending.length > 0) return { ...base, state: "waiting", pending: f.pending };

@@ -76,7 +76,7 @@ export function scanSubagents(sessionFile: string | undefined, memo: ScanMemo, n
 			.filter(Boolean)
 			.flatMap((l) => {
 				try {
-					return [JSON.parse(l) as { type?: string; customType?: string; message?: { role?: string; stopReason?: string } }];
+					return [JSON.parse(l) as { type?: string; customType?: string; timestamp?: string; message?: { role?: string; stopReason?: string } }];
 				} catch {
 					return [];
 				}
@@ -85,7 +85,9 @@ export function scanSubagents(sessionFile: string | undefined, memo: ScanMemo, n
 		const lastAssistant = records.findLast((r) => r.type === "message" && r.message?.role === "assistant");
 		const exited = last?.type === "custom" && last.customType === "session_exit";
 		const terminal = last?.type === "message" && last.message?.role === "assistant" && last.message.stopReason !== "toolUse";
-		out.push({ agentId: f.agentId, exited, terminal, stopReason: lastAssistant?.message?.stopReason, grewAt });
+		const ended = lastAssistant?.timestamp ? Date.parse(lastAssistant.timestamp) : Number.NaN;
+		const terminalAt = (exited || terminal) && Number.isFinite(ended) ? ended : undefined;
+		out.push({ agentId: f.agentId, exited, terminal, stopReason: lastAssistant?.message?.stopReason, grewAt, ...(terminalAt !== undefined ? { terminalAt } : {}) });
 	}
 	return out;
 }

@@ -41,7 +41,7 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 ## 4. Conversation-first model [todo]
 The product is a three-way conversation: Af ↔ Claude (in Claude), Af ↔ omp (in omp), Claude ↔ omp (through this tool). To Claude, omp is a subagent: Claude messages it and receives its reply when it has fully finished. Claude must never take omp's place.
 
-### 4.1 Default tools (no approval needed)
+### 4.1 Default tools (no approval needed) [done 2026-12-02: `message` tool (send merged in; optional mode), `status` long-poll with `howToAnswer` when waiting, conversation-first tool descriptions; subagent delivery rule by timestamps (run-state.ts subagentLive); E2E test/e2e/run-state.e2e.test.ts run 3, test/e2e/mcp-http.e2e.test.ts]
 - `message {session, text}`: send a message to omp as the user. Waits up to the call limit (about 45 s). If omp completes in that time, returns the reply. Otherwise returns `state: running` and the reply arrives through `status`.
 - `status {session, wait?}`: returns the session state, and the reply when the state is `completed`. `wait` long-polls up to the call limit.
 - Opening a session and listing sessions (needed to have a conversation at all).
