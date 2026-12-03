@@ -1,5 +1,5 @@
 import { afterAll, expect } from "bun:test";
-import { MOCK_KEY, MOCK_KEY_ENV, startMock } from "./mock-model.ts";
+import { MOCK_KEY, MOCK_KEY_ENV, MOCK_PROVIDER, startMock } from "./mock-model.ts";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -20,6 +20,7 @@ export interface EventsData {
 
 /** Starts a detached daemon on `home` (as autostart does) and returns a client bound to it. */
 export async function startDaemon(home: string): Promise<DaemonClient> {
+	requireMock();
 	const child = spawn(process.execPath, [join(REPO, "src", "daemon", "main.ts")], {
 		detached: true,
 		stdio: "ignore",
@@ -65,10 +66,29 @@ export async function waitUi(
 }
 
 
+/**
+ * Throws unless this process's omp children (daemon, tmux, PTY) use the scripted mock's agent dir.
+ * Every helper that starts a daemon or omp calls this first, so no E2E can reach a real model.
+ */
+export function requireMock(): void {
+	const m = startMock();
+	if (process.env.PI_CODING_AGENT_DIR !== m.agentDir) {
+		throw new Error(`E2E refuses to run: PI_CODING_AGENT_DIR is ${process.env.PI_CODING_AGENT_DIR ?? "unset"}, not the mock agent dir`);
+	}
+}
+
+/** Throws unless the session's current model is the mock provider (checked after every open or attach). */
+export async function assertMockBound(client: DaemonClient, chat: string, sessionId: string): Promise<void> {
+	const state = data<{ model?: { provider?: string } }>(await client.call(chat, "rpc_raw", { sessionId, frame: { type: "get_state" } }));
+	if (state.model?.provider !== MOCK_PROVIDER) {
+		throw new Error(`session ${sessionId} is bound to ${state.model?.provider ?? "no model"}, not ${MOCK_PROVIDER}`);
+	}
+}
+
 /** Fresh OMC_HOME with a daemon started on it; returns a client bound to it. Removed by the file's reaper. */
 export async function setupHome(): Promise<{ home: string; client: DaemonClient }> {
-	// The mock provider's agent dir (PI_CODING_AGENT_DIR) is set in this process, so the daemon's omp children inherit it.
-	startMock();
+	// Fails before anything starts unless the mock agent dir is this process's PI_CODING_AGENT_DIR.
+	requireMock();
 	const home = mkdtempSync(join(tmpdir(), "omc-e2e-"));
 	trackHome(home);
 	return { home, client: await startDaemon(home) };
