@@ -55,8 +55,16 @@ function userText(content: unknown): string {
 }
 
 let mock: Mock | undefined;
+let stopper: (() => void) | undefined;
 
-/** Starts (once per process) the mock server and its agent dir; returns the handle. */
+/** Stops the mock and removes its agent dir; the next `startMock` starts afresh. */
+export function stopMock(): void {
+	stopper?.();
+	stopper = undefined;
+	mock = undefined;
+}
+
+/** Starts (once per process, or after `stopMock`) the mock server and its agent dir; returns the handle. */
 export function startMock(): Mock {
 	if (mock) return mock;
 	const agentRoot = mkdtempSync(join(tmpdir(), "omc-mock-agent-"));
@@ -144,10 +152,10 @@ export function startMock(): Mock {
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	process.env[MOCK_KEY_ENV] = MOCK_KEY;
 
-	process.on("exit", () => {
+	stopper = () => {
 		server.stop(true);
 		rmSync(agentRoot, { recursive: true, force: true });
-	});
+	};
 
 	mock = {
 		url,

@@ -1,5 +1,5 @@
 import { afterAll, expect } from "bun:test";
-import { MOCK_KEY, MOCK_KEY_ENV, MOCK_PROVIDER, startMock } from "./mock-model.ts";
+import { MOCK_KEY, MOCK_KEY_ENV, MOCK_PROVIDER, startMock, stopMock } from "./mock-model.ts";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -206,6 +206,8 @@ export function installReaper(): void {
 		await cleanupTemp(...done);
 		// An omp that was still exiting during a test's cleanup may have written its session again: sweep once more.
 		await removeTestSessions(...created.splice(0), ...done);
+		// bun test fires no process "exit" hooks: the mock and its agent dir go with the file's daemons.
+		stopMock();
 		expect(left).toEqual([]);
 	}, 30_000);
 }
