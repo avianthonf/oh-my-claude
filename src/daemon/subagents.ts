@@ -1,6 +1,7 @@
-import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { statSync, readdirSync } from "node:fs";
 import type { SubagentObs } from "./run-state.ts";
 import { basename, join } from "node:path";
+import { readRange, TAIL_BYTES } from "./transcript.ts";
 
 export interface SubagentFile {
 	agentId: string;
@@ -29,23 +30,6 @@ export function listSubagents(sessionFile: string | undefined): SubagentFile[] {
 		.map((n) => ({ agentId: basename(n, ".jsonl"), path: join(dir, n) }))
 		.filter((f) => readRange(f.path, 0, 4096).includes('"parentSession"'));
 }
-
-/** Bytes [from, from+len) of a file as text; empty when unreadable. */
-function readRange(path: string, from: number, len: number): string {
-	let fd: number | undefined;
-	try {
-		fd = openSync(path, "r");
-		const buf = Buffer.alloc(len);
-		const n = readSync(fd, buf, 0, len, from);
-		return buf.subarray(0, n).toString("utf8");
-	} catch {
-		return "";
-	} finally {
-		if (fd !== undefined) closeSync(fd);
-	}
-}
-
-const TAIL_BYTES = 64 * 1024;
 
 /** Size and growth time last seen per transcript path, kept by the caller between scans. */
 export type ScanMemo = Map<string, { size: number; grewAt: number }>;

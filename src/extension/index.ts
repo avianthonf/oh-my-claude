@@ -210,6 +210,8 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 				// A (re)loaded extension learns who is attached without re-logging it, so later diffs are right.
 				attachedKey ??= frame.attachedChats.join(",");
 				flushQueued();
+				// Re-announce the turn state so a restarted daemon sees a turn that began before it attached.
+				emit("busy", { busy });
 				announcePendingPlanReview(ctx);
 				for (const start of openAsks.values()) emit("tool_execution_start", start);
 				return;

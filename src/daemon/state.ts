@@ -16,6 +16,7 @@ import { applySettings, type SettingsRequest } from "./settings.ts";
 import { EventRing, pageEvents } from "./ring.ts";
 import { scanStored, storedPage } from "./stored.ts";
 import { listSubagents, readSubagent, scanSubagents, type ScanMemo } from "./subagents.ts";
+import { lastTurnFromTranscript } from "./transcript.ts";
 import { type DeliveryMode, initialFacts, type RunFacts, type RunSignal, type RunState, type RunView, step, view } from "./run-state.ts";
 import { planActionOf } from "./plan-message.ts";
 import { TmuxPane } from "./tmux.ts";
@@ -88,6 +89,8 @@ interface Live {
 	runStale: boolean;
 	/** The chat whose message started or joined the current run; its completion is logged as sent to that chat. */
 	runChat?: string;
+	/** The last run that completed, kept for `status` when the current run has no reply in view. */
+	lastCompleted?: { runId: number; startedBy: string; reply?: string; at: number };
 	watch?: RunWatch;
 }
 
@@ -724,7 +727,7 @@ export class Daemon {
 		if (review) {
 			const act = planActionOf(a, chat);
 			await this.#answer({ sessionId: l.sessionId, requestId: review.requestId, value: { choice: act.choice, feedback: act.feedback } });
-			this.#signal(l, { t: "message", mode: "prompt" });
+			this.#signal(l, { t: "message", mode: "prompt", chat });
 			l.runChat = chat;
 			runId = l.run.runId;
 			this.#log(l, act.notice);
@@ -748,7 +751,7 @@ export class Daemon {
 		const chat = typeof a.chat === "string" ? a.chat : undefined;
 		const text = chat ? `[Claude · chat ${chat}] ${String(a.text)}` : String(a.text);
 		// The run starts (or is joined) when the message is accepted, before omp reports anything.
-		this.#signal(l, { t: "message", mode });
+		this.#signal(l, { t: "message", mode, chat });
 		if (chat) l.runChat = chat;
 		const runId = l.run.runId;
 		if (l.ext) {
@@ -1008,7 +1011,11 @@ export class Daemon {
 			const v = this.#runView(a.sessionId);
 			const mismatch = want !== undefined && want !== v.runId;
 			if (mismatch || v.state !== "running" || Date.now() >= end) {
-				if (!mismatch) return v;
+				if (!mismatch) {
+					const l = this.#live.get(String(a.sessionId));
+					const last = want === undefined && v.reply === undefined ? (l?.lastCompleted ?? (l?.sessionFile ? lastTurnFromTranscript(l.sessionFile) : undefined)) : undefined;
+					return last ? { ...v, lastCompleted: last } : v;
+				}
 				const { reply: _r, subagentNote: _n, ...rest } = v;
 				const note = want < v.runId ? `run ${want} was superseded by run ${v.runId}` : `run ${want} has not started`;
 				return { ...rest, requestedRunId: want, note };
@@ -1027,6 +1034,9 @@ export class Daemon {
 				op: "run_state", sessionId: l.sessionId, runId: v.runId, from: l.runState, state: v.state, signal: sig.t,
 				liveSubagents: v.liveSubagents, ...(v.stale ? { stale: true } : {}), ...(v.failure ? { failure: v.failure } : {}),
 			});
+			if (v.state === "completed" && l.runState !== "completed") {
+				l.lastCompleted = { runId: v.runId, startedBy: l.run.startedBy ?? "window", reply: v.reply, at: now };
+			}
 			if (v.state === "completed" && l.runState !== "completed" && l.runChat) {
 				this.#log(l, `→ sent to Claude (chat ${l.runChat}), run ${v.runId}`);
 				l.runChat = undefined;

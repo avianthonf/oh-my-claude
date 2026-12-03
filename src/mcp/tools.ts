@@ -91,6 +91,7 @@ const tools: ToolDef[] = [
 			"Part of the conversation with omp (see message): the reply to your last message, or what omp is doing.",
 			"- state: running, waiting (omp needs an answer; howToAnswer says what it asks and how to answer), completed (reply is omp's final message, subagentNote lists subagent outcomes), or failed (stop waiting; tell the user).",
 			"- Pass the runId from message: a reply is returned only if it ends that run. stale:true means no activity for 2 minutes.",
+			"- Without runId: if the current run has no reply, lastCompleted gives the latest finished reply and who started it (a chat id, or window = typed in omp).",
 			"- wait_ms (max 45000) long-polls while running. omp background jobs are not tracked here.",
 		].join("\n"),
 		shape: {

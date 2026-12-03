@@ -43,12 +43,14 @@ export interface RunFacts {
 	/** When the main agent last started a turn (busy true) and last ended one (terminal agent_end); 0 = never. */
 	mainStartAt: number;
 	mainEndAt: number;
+	/** Who started the current run: a chat id, or `window` for a turn typed in the omp window. */
+	startedBy?: string;
 }
 
 export type DeliveryMode = "prompt" | "steer" | "follow_up" | "aside";
 
 export type RunSignal =
-	| { t: "message"; mode: DeliveryMode }
+	| { t: "message"; mode: DeliveryMode; chat?: string }
 	| { t: "busy"; busy: boolean }
 	| { t: "agent_end"; text?: string; stopReason?: string; errorMessage?: string }
 	| { t: "retry_failed"; message: string }
@@ -65,6 +67,8 @@ export interface RunView {
 	liveSubagents: number;
 	stale?: true;
 	reply?: string;
+	/** Who started this run: a chat id, or `window`. */
+	startedBy?: string;
 	/** Subagents that were active during this run, with their outcome. */
 	subagentNote?: string[];
 	/** Set on waiting: each pending request in plain words, with how to answer it. */
@@ -97,14 +101,25 @@ export function step(f: RunFacts, s: RunSignal, now: number): RunFacts {
 			if (cur === "failed" && f.failure?.kind === "process") throw new Error(`session failed: ${f.failure.message}`);
 			// A message to an idle or provider-failed session starts a new run at once; otherwise it joins the current one.
 			if (f.runId === 0 || cur === "completed" || cur === "failed") {
-				return { ...f, runId: f.runId + 1, runStartedAt: now, started: f.busy, failure: undefined, reply: undefined, activityAt: now };
+				return {
+					...f,
+					runId: f.runId + 1,
+					runStartedAt: now,
+					started: f.busy,
+					failure: undefined,
+					reply: undefined,
+					activityAt: now,
+					startedBy: s.chat ?? "window",
+				};
 			}
 			return { ...f, activityAt: now };
 		}
 		case "busy": {
-			// A turn nobody here asked for (typed in the omp window) still makes a run; later turns reopen the current
-			// run, since late subagent results arrive as a new main turn.
-			const fresh = s.busy && f.runId === 0 ? { runId: 1, runStartedAt: now, reply: undefined } : {};
+			// A turn nobody here asked for (typed in the omp window) still makes a run. After a completed run, a turn joins
+			// that run only when it had subagents (their late results arrive as a new main turn); otherwise it is a new window run.
+			const completedWithSubagents = view(f, now).state === "completed" && f.subagents.length > 0;
+			const starts = s.busy && (f.runId === 0 || (view(f, now).state === "completed" && !completedWithSubagents));
+			const fresh = starts ? { runId: f.runId + 1, runStartedAt: now, reply: undefined, startedBy: "window" } : {};
 			// omp starting a turn on its own after a provider failure means it recovered.
 			return {
 				...f,
@@ -144,7 +159,7 @@ export function step(f: RunFacts, s: RunSignal, now: number): RunFacts {
 /** Precedence when signals coincide: failed > waiting > running > completed. */
 export function view(f: RunFacts, now: number): RunView {
 	const live = f.subagents.filter((s) => subagentLive(s, f)).length;
-	const base = { runId: f.runId, liveSubagents: live };
+	const base = { runId: f.runId, liveSubagents: live, ...(f.startedBy ? { startedBy: f.startedBy } : {}) };
 	if (f.failure) return { ...base, state: "failed", failure: f.failure };
 	if (f.pending.length > 0) return { ...base, state: "waiting", pending: f.pending };
 	if (f.runId === 0) return { ...base, state: "completed" };

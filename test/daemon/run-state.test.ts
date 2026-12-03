@@ -152,4 +152,25 @@ describe("run state", () => {
 		expect(view(f, 10 + STALE_MS)).toMatchObject({ state: "running", stale: true });
 		expect(view(f, 10 + STALE_MS - 1).stale).toBeUndefined();
 	});
+
+	test("a busy turn on a fresh session is a window-typed run 1", () => {
+		const f = run([0, { t: "busy", busy: true }]);
+		expect(view(f, 1)).toMatchObject({ runId: 1, state: "running", startedBy: "window" });
+	});
+
+	test("a window-typed turn after a completed Claude run starts run 2", () => {
+		const f = run(
+			[0, { t: "message", mode: "prompt", chat: "c1" }],
+			[10, { t: "busy", busy: true }],
+			[20, { t: "agent_end", text: "CLAUDE-RUN" }],
+			[30, { t: "busy", busy: false }],
+			[30 + SETTLE_MS + 10, { t: "busy", busy: true }],
+		);
+		expect(view(f, 30 + SETTLE_MS + 10)).toMatchObject({ runId: 2, state: "running", startedBy: "window" });
+	});
+
+	test("a message then busy within one run is still one run, started by the chat", () => {
+		const f = run([0, { t: "message", mode: "prompt", chat: "c1" }], [5, { t: "busy", busy: true }]);
+		expect(view(f, 10)).toMatchObject({ runId: 1, startedBy: "c1" });
+	});
 });
