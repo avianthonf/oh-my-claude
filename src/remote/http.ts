@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { type CallFn } from "../mcp/daemon-client.ts";
 import { CursorTracker, registerTools } from "../mcp/tools.ts";
-import type { Envelope } from "../protocol.ts";
+import type { CallOrigin, ClientOp, Envelope } from "../protocol.ts";
 import { AlertLimiter, ipAllowed } from "./allowlist.ts";
 import { type RemoteConfig, tailnetTokenValid } from "./config.ts";
 import {
@@ -27,14 +27,16 @@ export interface HttpDeps {
 	cfg: () => RemoteConfig;
 	/** Public origin of the sidecar funnel, or undefined until the sidecar reports ready. */
 	base: () => string | undefined;
-	/** Dispatches an op to the daemon. */
-	call: CallFn;
+	/** Dispatches an op to the daemon, tagged with the transport and remote identity it came from. */
+	call: RemoteCallFn;
 	/** Operator-facing notice: live omp sessions and inbox. Never receives secrets. */
 	notify: (text: string) => void;
 	audit: (entry: Record<string, unknown>) => void;
 	now?: () => number;
 	limiter?: AlertLimiter;
 }
+
+export type RemoteCallFn = (chat: string, op: ClientOp, args: Record<string, unknown>, origin: CallOrigin) => Promise<Envelope>;
 
 const FUNNEL_UNCHECKED = ["/authorize", "/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"];
 
@@ -93,7 +95,9 @@ async function tailnetRequest(req: Request, deps: HttpDeps): Promise<Response> {
 		deps.audit({ kind: "tailnet_denied", user, tags });
 		return json({ error: "unauthorized" }, 401);
 	}
-	return serveMcp(req, scopedCall(deps.call, SCOPES), cfg.disabledTools);
+	const ip = req.headers.get("x-forwarded-for")?.trim();
+	const origin: CallOrigin = { via: "tailnet", user: user || tags.join(","), ...(ip ? { ip } : {}) };
+	return serveMcp(req, scopedCall((chat, op, args) => deps.call(chat, op, args, origin), SCOPES), cfg.disabledTools);
 }
 
 /** Funnel path: IP allowlist, then OAuth endpoints or bearer-authenticated /mcp. */
@@ -144,7 +148,8 @@ async function funnelRequest(req: Request, deps: HttpDeps, ip: string): Promise<
 		case "/mcp": {
 			const verified = verifyAccess(deps.store, bearerOf(req), resourceUrl(base), now);
 			if (!verified) return unauthorized(base);
-			return serveMcp(req, scopedCall(deps.call, verified.scopes), cfg.disabledTools);
+			const origin: CallOrigin = { via: "funnel", clientId: verified.clientId, ip };
+			return serveMcp(req, scopedCall((chat, op, args) => deps.call(chat, op, args, origin), verified.scopes), cfg.disabledTools);
 		}
 		default:
 			return json({ error: "not_found" }, 404);

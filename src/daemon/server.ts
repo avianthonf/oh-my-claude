@@ -90,7 +90,8 @@ export function listen(path: string, token: string, daemon: Daemon): { stop(): v
 		}
 		if (conn.client) {
 			if (msg.t !== "call") return;
-			const call = msg as ClientCall;
+			// The transport, not the client, says where a call came from.
+			const call: ClientCall = { ...(msg as ClientCall), origin: { via: "unix" } };
 			const release = daemon.hold();
 			try {
 				const envelope = await daemon.handle(call);

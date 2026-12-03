@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -12,6 +12,8 @@ import { authorizeGet, authorizePost, register, resourceUrl } from "../../src/re
 import { type Scope } from "../../src/remote/scopes.ts";
 import { createPairing } from "../../src/remote/pairing.ts";
 import { emptyOAuthState, MemoryStore } from "../../src/remote/store.ts";
+import { Daemon } from "../../src/daemon/state.ts";
+import { paths } from "../../src/protocol.ts";
 
 const BASE = "https://omc.example.ts.net";
 const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
@@ -118,6 +120,36 @@ test("tailnet: correct user and bearer is served", async () => {
 		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "0" } } }),
 	});
 	expect(res.status).toBe(200);
+});
+
+test("tailnet /mcp calls are audited with via tailnet and the tailnet user", async () => {
+	const root = mkdtempSync(join(tmpdir(), "omc-audit-"));
+	const layout = paths(root);
+	mkdirSync(layout.root, { recursive: true });
+	const daemon = new Daemon(layout, 60_000);
+	try {
+		const handler = createHandler({
+			store,
+			cfg: () => tailnetCfg,
+			base: () => BASE,
+			call: (chat, op, args, origin) => daemon.handle({ t: "call", id: randomUUID(), chat, op, args, origin }),
+			notify: () => {},
+			audit: () => {},
+		});
+		const transport = new StreamableHTTPClientTransport(new URL("http://localhost/mcp"), {
+			requestInit: { headers: { "x-omc-via": "tailnet", "x-omc-tailnet-user": "alice@example.com", authorization: `Bearer ${TAILNET_TOKEN}` } },
+			fetch: (input, init) => handler(new Request(String(input), init)),
+		});
+		const client = new Client({ name: "test", version: "0.0.0" });
+		await client.connect(transport);
+		await client.callTool({ name: "sessions", arguments: { chat: "remote-chat", action: "list" } });
+		await client.close();
+		const lines = readFileSync(layout.audit, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l) as Record<string, unknown>);
+		expect(lines.find(l => l.chat === "remote-chat" && l.op === "sessions")).toMatchObject({ via: "tailnet", user: "alice@example.com" });
+	} finally {
+		await daemon.shutdown();
+		rmSync(root, { recursive: true, force: true });
+	}
 });
 
 test("disabledTools hides extra tools from /mcp and leaves default tools", async () => {

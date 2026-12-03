@@ -497,7 +497,7 @@ export class Daemon {
 			// After the reply is on its way: a drain may be waiting for this request.
 			setTimeout(() => this.#checkDrain(), 0);
 		}
-		audit(this.layout.audit, { chat: call.chat, op: call.op, sessionId: call.args.sessionId, ok, error });
+		audit(this.layout.audit, { chat: call.chat, op: call.op, sessionId: call.args.sessionId, ok, error, ...call.origin });
 		if (ok && sessionScoped && isExtraAction(call.op, call.args)) {
 			const l = this.#live.get(sid);
 			if (l) this.#log(l, `Claude (chat ${call.chat}) ran: ${call.op} ${shortArgs(call.args)}`);

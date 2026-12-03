@@ -271,12 +271,23 @@ export type ClientOp =
 	| "rpc_raw"
 	| "remote";
 
+/** Where a call came from, set by the daemon's transport (never trusted from the caller); recorded in the audit log. */
+export interface CallOrigin {
+	via: "unix" | "tailnet" | "funnel";
+	/** Tailnet user (or tags) for tailnet calls. */
+	user?: string;
+	/** OAuth client for funnel calls. */
+	clientId?: string;
+	ip?: string;
+}
+
 export interface ClientCall {
 	t: "call";
 	id: string;
 	chat: string;
 	op: ClientOp;
 	args: Record<string, unknown>;
+	origin?: CallOrigin;
 }
 
 /** Every op result is wrapped in this envelope. */

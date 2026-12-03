@@ -61,12 +61,11 @@ export function startRemote(opts: { root: string; daemon: RemoteHost; now?: () =
 	const limiter = new AlertLimiter(ALERT_INTERVAL_MS);
 	const { daemon } = opts;
 
-	const call: CallFn = (chat, op, args) => daemon.handle({ t: "call", id: randomUUID(), chat, op, args });
 	const handler = createHandler({
 		store,
 		cfg: () => readRemote(layout.state),
 		base: () => (sidecar.status().state === "ready" ? sidecar.status().url : undefined),
-		call,
+		call: (chat, op, args, origin) => daemon.handle({ t: "call", id: randomUUID(), chat, op, args, origin }),
 		notify: text => daemon.notifyAll(text),
 		audit: entry => daemon.auditEntry(entry),
 		now,
