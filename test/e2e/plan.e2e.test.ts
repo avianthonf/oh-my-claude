@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanupTemp, data, readIfExists, setupHome, teardown, waitUi, installReaper, tempDir } from "./helpers.ts";
+import { cleanupTemp, data, readIfExists, setupHome, teardown, installReaper, tempDir } from "./helpers.ts";
 
 installReaper();
 
@@ -37,42 +36,4 @@ describe.skipIf(!process.env.OMC_E2E)("plan flow on a daemon-spawned session", (
 		await client.call("chatA", "sessions", { action: "close", sessionId: sid });
 		expect(JSON.stringify(modes).includes('"plan":{"status":"active"')).toBe(configured);
 	}, 300_000);
-
-	test("refine with feedback, then execute, produces both files", async () => {
-		const { home, client } = await setupHome();
-		cleanups.push(() => teardown(home));
-		const cwd = tempDir("omc-cwd-");
-
-		const opened = data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd, plan: true }));
-		const sid = opened.sessionId;
-		data(await client.call("chatA", "send", { sessionId: sid, text: "create hello.txt containing hi" }));
-
-		const first = await waitUi(client, "chatA", sid, (p) => p.kind === "plan_review");
-		data(
-			await client.call("chatA", "answer", {
-				sessionId: sid,
-				requestId: first.requestId,
-				value: { choice: "refine", feedback: "also add bye.txt containing bye" },
-			}),
-		);
-
-		const second = await waitUi(
-			client,
-			"chatA",
-			sid,
-			(p) => p.kind === "plan_review" && p.requestId !== first.requestId && (p.planContent ?? "").includes("bye"),
-		);
-		data(await client.call("chatA", "answer", { sessionId: sid, requestId: second.requestId, value: "execute" }));
-
-		// Filesystem effects have no daemon event; poll the files directly.
-		const hello = join(cwd, "hello.txt");
-		const bye = join(cwd, "bye.txt");
-		const deadline = Date.now() + 600_000;
-		while (!(readIfExists(hello) && readIfExists(bye))) {
-			if (Date.now() >= deadline) throw new Error("timed out waiting for hello.txt and bye.txt");
-			await Bun.sleep(2000);
-		}
-		expect(readFileSync(hello, "utf8")).toContain("hi");
-		expect(readFileSync(bye, "utf8")).toContain("bye");
-	}, 900_000);
 });

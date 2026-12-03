@@ -48,25 +48,6 @@ export function data<T>(env: Envelope): T {
 	return env.data as T;
 }
 
-/** Long-polls `events` until a pending dialog matches `pred`. */
-export async function waitUi(
-	client: DaemonClient,
-	chat: string,
-	sessionId: string,
-	pred: (p: PendingUi) => boolean,
-	deadlineMs = 600_000,
-): Promise<PendingUi> {
-	let cursor = 0;
-	const deadline = Date.now() + deadlineMs;
-	while (Date.now() < deadline) {
-		const d = data<EventsData>(await client.call(chat, "events", { sessionId, cursor, wait_ms: 5000 }));
-		cursor = d.cursor;
-		const hit = d.pendingUi.find(pred);
-		if (hit) return hit;
-	}
-	throw new Error("timed out waiting for pending UI");
-}
-
 export function readIfExists(file: string): string | undefined {
 	try {
 		return readFileSync(file, "utf8");
