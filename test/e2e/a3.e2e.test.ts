@@ -126,11 +126,10 @@ describe.skipIf(!process.env.OMC_E2E)("A3: abort, model switch, subagents, takeo
 			"live session",
 		);
 		// A turn-less omp session has no file to restore from: takeover refuses and leaves the window running.
-		const early = await client.call("chatA", "sessions", { action: "takeover", sessionId: live.sessionId });
+		const early = await client.call("chatA", "sessions", { action: "takeover", sessionId: live.sessionId, plan: false });
 		expect(early.ok).toBe(false);
 		expect(String(early.error)).toContain("no saved turns");
-		// Af's omp config may start in plan mode, where a one-word prompt ends in a clarifying Ask and the session stays busy.
-		data(await client.call("chatA", "rpc_raw", { sessionId: live.sessionId, frame: { type: "x_mode_set", mode: "plan", action: "exit" } }));
+		// plan:false on that first call: a live session's first attach enters plan mode, where a one-word prompt ends in an Ask.
 		data(await client.call("chatA", "send", { sessionId: live.sessionId, text: "Reply with the single word ok." }));
 		await until(
 			async () => {

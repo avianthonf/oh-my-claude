@@ -202,7 +202,7 @@ describe("large frames", () => {
 		expect(frame.envelope.ok).toBe(true);
 		const data = frame.envelope.data as EventsData;
 		const text = data.events[0]?.ev.message?.content[0]?.text ?? "";
-		expect(data.events[0]?.ev.truncated).toBe(true);
+		expect((data.events[0]?.ev as { truncated?: boolean } | undefined)?.truncated).toBe(true);
 		expect(text.startsWith("x".repeat(8192))).toBe(true);
 		expect(text).toContain("…[truncated");
 		ext.end();
