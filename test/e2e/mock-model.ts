@@ -93,6 +93,8 @@ export function startMock(): Mock {
 		},
 	});
 
+	// Unref'd: the mock must not keep a finished test process alive.
+	server.unref();
 	const url = `http://127.0.0.1:${server.port}/v1`;
 	writeFileSync(
 		join(agentDir, "models.yml"),
