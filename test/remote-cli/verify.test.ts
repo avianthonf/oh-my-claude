@@ -1,11 +1,16 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { checksumFor, sha256Hex, verifyChecksum, verifyMinisign } from "../../src/remote-cli/verify.ts";
 import { sidecarTarget, sidecarAsset, releaseURL } from "../../src/remote-cli/platform.ts";
 import { installSidecar } from "../../src/remote-cli/install.ts";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+const roots: string[] = [];
+afterAll(() => {
+	for (const r of roots) rmSync(r, { recursive: true, force: true });
+});
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const raw = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
@@ -71,6 +76,7 @@ test("maps host platform/arch to the four release targets", () => {
 
 test("install refuses an unset pubkey and writes nothing", async () => {
 	const root = mkdtempSync(join(tmpdir(), "omc-test-"));
+	roots.push(root);
 	const bin = Buffer.from("sidecar");
 	const sums = `${sha256Hex(bin)}  omc-tsnet_linux_amd64\n`;
 	const fakeFetch = (async (url: string) => {
@@ -86,6 +92,7 @@ test("install refuses an unset pubkey and writes nothing", async () => {
 
 test("install with a valid signature writes the verified binary", async () => {
 	const root = mkdtempSync(join(tmpdir(), "omc-test-"));
+	roots.push(root);
 	const bin = Buffer.from("sidecar");
 	const asset = "omc-tsnet_linux_amd64";
 	const sums = `${sha256Hex(bin)}  ${asset}\n`;

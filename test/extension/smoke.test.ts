@@ -146,6 +146,8 @@ test("plan_review_requested normalizes options to choices and planFilePath to pl
 		evt = frames.slice(before).find((f) => f.t === "evt");
 	}
 	expect(evt).toMatchObject({ ev: { type: "plan_review_requested", reviewId: "r1", planPath: "/tmp/plan.md", choices: [{ id: "execute", label: "Approve and execute" }, { id: "refine", label: "Refine plan", disabled: true }] } });
+	// Close the link, or it redials after the fake daemon stops and autostarts a real daemon in `dir`.
+	await handlers.get("session_shutdown")?.({}, ctx);
 });
 
 test("get_state reports isIdle from the tracked agent busy state, not ctx.isIdle()", async () => {

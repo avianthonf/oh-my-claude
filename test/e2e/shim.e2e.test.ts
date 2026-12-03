@@ -100,13 +100,13 @@ describe.skipIf(!process.env.OMC_E2E)("omp launched through the shim is wrapped 
 					"/exit echoed in the editor",
 				);
 				term.write("\r");
-				const code = await Promise.race([
-					proc.exited,
-					Bun.sleep(60_000).then(async () => {
-						const t = await screenText(live.sessionId).catch((e: Error) => `screen error: ${e.message}`);
-						throw new Error(`omp did not exit after /exit; screen:\n${t}`);
-					}),
-				]);
+				// The timer must be cleared once omp exits: a late screen call would autostart a daemon in the removed home.
+				const { promise: timeout, reject } = Promise.withResolvers<never>();
+				const timer = setTimeout(async () => {
+					const t = await screenText(live.sessionId).catch((e: Error) => `screen error: ${e.message}`);
+					reject(new Error(`omp did not exit after /exit; screen:\n${t}`));
+				}, 60_000);
+				const code = await Promise.race([proc.exited, timeout]).finally(() => clearTimeout(timer));
 				expect(code).toBe(0);
 				expect(wrapSocks(home)).toEqual([]);
 			} finally {

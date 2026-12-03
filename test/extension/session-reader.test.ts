@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, truncateSync, writeFileSync } from "node:fs";
+import { afterAll, expect, test } from "bun:test";
+import { appendFileSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readSessionEntries } from "../../src/extension/commands.ts";
@@ -14,7 +14,15 @@ const titleSlot = (title: string): string => {
 
 const line = (value: unknown): string => `${JSON.stringify(value)}\n`;
 
-const freshFile = (): string => join(mkdtempSync(join(tmpdir(), "omc-session-")), "session.jsonl");
+const dirs: string[] = [];
+afterAll(() => {
+	for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+const freshFile = (): string => {
+	const dir = mkdtempSync(join(tmpdir(), "omc-session-"));
+	dirs.push(dir);
+	return join(dir, "session.jsonl");
+};
 
 test("skips the 256-byte title slot and returns logical entries", async () => {
 	const file = freshFile();
