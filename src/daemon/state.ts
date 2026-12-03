@@ -92,6 +92,10 @@ interface Live {
 	/** The last run that completed, kept for `status` when the current run has no reply in view. */
 	lastCompleted?: { runId: number; startedBy: string; reply?: string; at: number };
 	watch?: RunWatch;
+	/** Ids this session had before continuing under its current one (plan execute, fork, /new). */
+	continuedFrom?: string[];
+	/** When a non-spawned session's extension disconnected; a hello from the same pid within REATTACH_WINDOW_MS rebinds it. */
+	detachedAt?: number;
 }
 
 interface RunWatch {
@@ -137,6 +141,8 @@ export class Daemon {
 	readonly chats = new Chats();
 	readonly done: Promise<void>;
 	#live = new Map<string, Live>();
+	/** Old session id → the id it continued under; chains resolve to the current id. */
+	#aliases = new Map<string, string>();
 	/** Run facts of sessions that ended, so `status` reports `failed` instead of "no live session". */
 	#ended = new Map<string, RunFacts>();
 	#spawns = new Map<string, Spawn>();
@@ -251,9 +257,11 @@ export class Daemon {
 	 */
 	attachExt(h: HelloFrame, wire: Wire): string[] {
 		const pending = h.spawnedBy ? this.#spawns.get(h.spawnedBy) : undefined;
-		let l = this.#live.get(h.sessionId);
+		let l = this.#live.get(this.#resolve(h.sessionId));
 		// A restarted omp (new pid, same PTY and spawn token) may announce a different session id: rebind the live session.
-		const owner = h.spawnedBy && !pending ? this.#liveBySpawnToken(h.spawnedBy) : undefined;
+		let owner = h.spawnedBy && !pending ? this.#liveBySpawnToken(h.spawnedBy) : undefined;
+		// An extension reloaded in the same omp process (new session id) rebinds the session it left moments ago.
+		if (!l && !owner && !pending) owner = this.#detachedByPid(h.pid);
 		const holder = l?.ext ? l : owner?.ext ? owner : undefined;
 		if (holder?.ext && holder.ext.wire !== wire) {
 			const reason = `session ${holder.sessionId} already attached by pid ${holder.pid}`;
@@ -261,10 +269,10 @@ export class Daemon {
 			throw new HelloRejected(reason);
 		}
 		if (pending) this.#spawns.delete(h.spawnedBy as string);
+		let continued: string | undefined;
 		if (!l && owner) {
-			this.#live.delete(owner.sessionId);
-			owner.sessionId = h.sessionId;
-			this.#live.set(h.sessionId, owner);
+			continued = owner.sessionId;
+			this.#continue(owner, h.sessionId);
 			l = owner;
 		}
 		if (!l) {
@@ -279,6 +287,8 @@ export class Daemon {
 		l.tmuxSocket = h.tmuxSocket;
 		l.wrapSock = h.wrapSock;
 		l.ext = { wire, spawned: pending !== undefined || l.pty !== undefined };
+		l.detachedAt = undefined;
+		if (continued) this.#log(l, `session ${continued} continued in ${l.sessionId}`);
 		if (pending) {
 			l.pty = pending.pty;
 			l.spawnToken = h.spawnedBy;
@@ -294,7 +304,7 @@ export class Daemon {
 	}
 
 	detachExt(sessionId: string, wire: Wire): void {
-		const l = this.#live.get(sessionId);
+		const l = this.#live.get(this.#resolve(sessionId));
 		audit(this.layout.audit, { op: "ext_bye", sessionId, pid: l?.pid, current: l?.ext?.wire === wire });
 		if (!l || l.ext?.wire !== wire) return;
 		l.ext = undefined;
@@ -302,17 +312,14 @@ export class Daemon {
 		for (const p of l.replies.values()) p.reject(new Error("extension disconnected"));
 		l.replies.clear();
 		if (!l.pty) {
-			if (l.spawnToken) this.#expireAfterWindow(l);
-			else {
-				this.#live.delete(sessionId);
-				this.#gone(l, "omp disconnected");
-				this.#notifyAttached(l, `session ${sessionId} disconnected`);
-			}
+			// Wait out the window in case omp comes back: the same PTY (spawn token) or the same process (pid).
+			l.detachedAt = Date.now();
+			this.#expireAfterWindow(l);
 		}
 		this.#scheduleGrace();
 	}
 
-	/** A spawned session whose omp exited may come back under the same session id; drop it only if it stays gone. */
+	/** An omp that disconnected may come back (same id, or a new one via spawn token or pid); drop it only if it stays gone. */
 	#expireAfterWindow(l: Live): void {
 		setTimeout(() => {
 			if (this.#live.get(l.sessionId) !== l || l.ext || l.pty) return;
@@ -324,7 +331,7 @@ export class Daemon {
 	}
 
 	onExtFrame(sessionId: string, f: ExtToDaemon): void {
-		const l = this.#live.get(sessionId);
+		const l = this.#live.get(this.#resolve(sessionId));
 		if (!l) return;
 		switch (f.t) {
 			case "res": {
@@ -337,13 +344,18 @@ export class Daemon {
 				this.#onEvent(l, f.ev);
 				return;
 			case "session_changed":
+				if (f.sessionId !== l.sessionId) {
+					const old = l.sessionId;
+					this.#continue(l, f.sessionId);
+					this.#log(l, `session ${old} continued in ${l.sessionId}`);
+				}
 				l.sessionFile = f.sessionFile;
 				l.cwd = f.cwd;
 				l.title = f.title;
 				return;
 			case "to_claude": {
 				const targets = f.chat ? [f.chat] : [...l.attached];
-				for (const c of targets) this.chats.notify(c, { from: "omp", sessionId, text: f.text });
+				for (const c of targets) this.chats.notify(c, { from: "omp", sessionId: l.sessionId, text: f.text });
 				return;
 			}
 			default:
@@ -740,7 +752,7 @@ export class Daemon {
 		} else {
 			runId = ((await this.#send({ ...a, mode: a.mode ?? "prompt" })) as { runId: number }).runId;
 		}
-		const v = (await this.#status({ sessionId: l.sessionId, runId, wait_ms: MAX_WAIT_MS })) as RunView;
+		const v = { ...((await this.#status({ sessionId: l.sessionId, runId, wait_ms: MAX_WAIT_MS })) as RunView), ...this.#continuedNote(a.sessionId, l.sessionId) };
 		return v.state === "running" ? { ...v, next: `call status with runId ${runId} (wait_ms up to ${MAX_WAIT_MS}) for the reply` } : v;
 	}
 
@@ -756,10 +768,10 @@ export class Daemon {
 		const runId = l.run.runId;
 		if (l.ext) {
 			await this.#call(l, { type: "x_deliver", message: text, mode });
-			return { delivered: true, mode, runId };
+			return { delivered: true, mode, runId, ...this.#continuedNote(a.sessionId, l.sessionId) };
 		}
 		await this.#typeInto(l, text);
-		return { delivered: true, mode: "prompt", routed: "pty", runId };
+		return { delivered: true, mode: "prompt", routed: "pty", runId, ...this.#continuedNote(a.sessionId, l.sessionId) };
 	}
 
 	/** A one-line, display-only entry persisted in the session transcript (kept out of the model's context). */
@@ -984,9 +996,54 @@ export class Daemon {
 
 	#get(sessionId: unknown): Live {
 		if (typeof sessionId !== "string") throw new Error("sessionId required");
-		const l = this.#live.get(sessionId);
+		const l = this.#live.get(this.#resolve(sessionId));
 		if (!l) throw new Error(`no live session ${sessionId}`);
 		return l;
+	}
+
+	/** Follows continuation aliases to the session's current id (stops at the first live id). */
+	#resolve(sessionId: string): string {
+		let id = sessionId;
+		for (let i = 0; i < 100 && !this.#live.has(id); i++) {
+			const next = this.#aliases.get(id);
+			if (next === undefined) break;
+			id = next;
+		}
+		return id;
+	}
+
+	/** `{continuedIn, note}` when `asked` is an older id of the session now called `current`. */
+	#continuedNote(asked: unknown, current: string): { continuedIn?: string; note?: string } {
+		return typeof asked === "string" && asked !== current ? { continuedIn: current, note: `continued in ${current}` } : {};
+	}
+
+	/** A non-spawned session whose extension left within REATTACH_WINDOW_MS from process `pid`. */
+	#detachedByPid(pid: number | undefined): Live | undefined {
+		if (pid === undefined) return undefined;
+		const now = Date.now();
+		for (const x of this.#live.values()) {
+			if (!x.ext && !x.pty && x.pid === pid && x.detachedAt !== undefined && now - x.detachedAt <= REATTACH_WINDOW_MS) return x;
+		}
+		return undefined;
+	}
+
+	/**
+	 * The session goes on under `newId` (plan execute, fork, /new, extension reload). Runs, cursors, chats and the
+	 * event ring stay on the same Live, so run ids carry over; the old id keeps resolving to it.
+	 */
+	#continue(l: Live, newId: string): void {
+		const old = l.sessionId;
+		if (newId === old) return;
+		this.#live.delete(old);
+		l.sessionId = newId;
+		this.#live.set(newId, l);
+		this.#aliases.delete(newId);
+		this.#aliases.set(old, newId);
+		for (const [k, v] of this.#aliases) if (v === old) this.#aliases.set(k, newId);
+		l.continuedFrom = [...(l.continuedFrom ?? []), old];
+		this.chats.renameSession(old, newId);
+		audit(this.layout.audit, { op: "session_continued", from: old, to: newId, pid: l.pid });
+		this.#notifyAttached(l, `session ${old} continued in ${newId}`);
 	}
 
 	/** The run view of a live session, or of one that ended (kept so `status` can report `failed`). */
@@ -1006,6 +1063,9 @@ export class Daemon {
 	 * superseded note instead. `wait_ms` long-polls until the state is no longer `running`.
 	 */
 	async #status(a: Record<string, unknown>): Promise<unknown> {
+		const asked = a.sessionId;
+		if (typeof asked === "string") a = { ...a, sessionId: this.#resolve(asked) };
+		const cont = this.#continuedNote(asked, String(a.sessionId));
 		const wait = Math.min(typeof a.wait_ms === "number" ? a.wait_ms : 0, MAX_WAIT_MS);
 		const want = typeof a.runId === "number" ? a.runId : undefined;
 		const end = Date.now() + wait;
@@ -1016,11 +1076,11 @@ export class Daemon {
 				if (!mismatch) {
 					const l = this.#live.get(String(a.sessionId));
 					const last = want === undefined && v.reply === undefined ? (l?.lastCompleted ?? (l?.sessionFile ? lastTurnFromTranscript(l.sessionFile) : undefined)) : undefined;
-					return last ? { ...v, lastCompleted: last } : v;
+					return last ? { ...v, lastCompleted: last, ...cont } : { ...v, ...cont };
 				}
 				const { reply: _r, subagentNote: _n, ...rest } = v;
 				const note = want < v.runId ? `run ${want} was superseded by run ${v.runId}` : `run ${want} has not started`;
-				return { ...rest, requestedRunId: want, note };
+				return { ...rest, requestedRunId: want, note: cont.note ? `${note}; ${cont.note}` : note, ...(cont.continuedIn ? { continuedIn: cont.continuedIn } : {}) };
 			}
 			await Bun.sleep(250);
 		}

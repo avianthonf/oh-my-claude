@@ -363,6 +363,51 @@ describe("extension binding", () => {
 	});
 });
 
+describe("session continuation", () => {
+	const finish = (daemon: Daemon, sid: string, text: string) => {
+		daemon.onExtFrame(sid, { t: "evt", seq: 1, ev: { type: "busy", busy: true } });
+		daemon.onExtFrame(sid, { t: "evt", seq: 2, ev: { type: "agent_end", messages: [{ role: "assistant", content: [{ type: "text", text }] }] } });
+		daemon.onExtFrame(sid, { t: "evt", seq: 3, ev: { type: "busy", busy: false } });
+	};
+
+	test("session_changed to a new id keeps the run; the old id answers with continuedIn", async () => {
+		const root = newRoot();
+		const layout = paths(root);
+		mkdirSync(layout.root, { recursive: true });
+		const daemon = new Daemon(layout, 60_000);
+		daemon.attachExt(hello("A", "/"), { send() {} });
+		await daemon.handle({ t: "call", id: "a", chat: "chatA", op: "sessions", args: { action: "attach", sessionId: "A", plan: false } });
+		finish(daemon, "A", "the plan is done");
+		const before = await daemon.handle({ t: "call", id: "s0", chat: "chatA", op: "status", args: { sessionId: "A" } });
+		const runId = (before.data as { runId: number }).runId;
+
+		// The extension's frames keep arriving keyed by the id it said hello with.
+		daemon.onExtFrame("A", { t: "session_changed", sessionId: "B", cwd: "/" });
+		const res = await daemon.handle({ t: "call", id: "s1", chat: "chatA", op: "status", args: { sessionId: "A", runId, wait_ms: 5000 } });
+		expect(res.data).toMatchObject({ sessionId: "B", runId, state: "completed", reply: "the plan is done", continuedIn: "B" });
+		expect(readFileSync(layout.audit, "utf8")).toContain('"op":"session_continued","from":"A","to":"B"');
+		expect(res.inbox.map((i) => i.text)).toContain("session A continued in B");
+		await daemon.shutdown();
+	});
+
+	test("an extension reload in the same process (new id, same pid) rebinds the session and its chats", async () => {
+		const root = newRoot();
+		const layout = paths(root);
+		mkdirSync(layout.root, { recursive: true });
+		const daemon = new Daemon(layout, 60_000);
+		const first = { send() {} };
+		daemon.attachExt({ ...hello("A", "/"), pid: 333 }, first);
+		await daemon.handle({ t: "call", id: "a", chat: "chatA", op: "sessions", args: { action: "attach", sessionId: "A", plan: false } });
+		daemon.detachExt("A", first);
+
+		expect(daemon.attachExt({ ...hello("B", "/"), pid: 333 }, { send() {} })).toEqual(["chatA"]);
+		const res = await daemon.handle({ t: "call", id: "s", chat: "chatA", op: "status", args: { sessionId: "A" } });
+		expect(res.data).toMatchObject({ sessionId: "B", continuedIn: "B" });
+		expect(readFileSync(layout.audit, "utf8")).toContain('"rebound":true');
+		await daemon.shutdown();
+	});
+});
+
 describe("update drain", () => {
 	test("only a hello carrying the installed code drains; draining refuses spawns and exits when idle", async () => {
 		const root = newRoot();

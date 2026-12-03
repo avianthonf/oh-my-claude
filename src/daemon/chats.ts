@@ -31,6 +31,16 @@ export class Chats {
 		this.#cursors.set(key(chat, sessionId), seq);
 	}
 
+	/** Moves every chat's cursor for `from` to `to` (a session continuing under a new id keeps its event ring). */
+	renameSession(from: string, to: string): void {
+		for (const [k, seq] of [...this.#cursors]) {
+			const [chat, sid] = k.split("\u0000") as [string, string];
+			if (sid !== from) continue;
+			this.#cursors.delete(k);
+			this.#cursors.set(key(chat, to), seq);
+		}
+	}
+
 	pending(): PendingItem[] {
 		return [...this.#inbox].flatMap(([chat, items]) => items.map((i) => ({ ...i, chat })));
 	}
