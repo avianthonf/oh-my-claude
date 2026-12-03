@@ -56,12 +56,15 @@ function userText(content: unknown): string {
 
 let mock: Mock | undefined;
 let stopper: (() => void) | undefined;
+/** Agent dirs of stopped mocks: an omp still exiting (e.g. one a test killed) may write into one after removal. */
+const stopped: string[] = [];
 
-/** Stops the mock and removes its agent dir; the next `startMock` starts afresh. */
+/** Stops the mock and removes its agent dir, and again any earlier one; the next `startMock` starts afresh. */
 export function stopMock(): void {
 	stopper?.();
 	stopper = undefined;
 	mock = undefined;
+	for (const root of stopped) rmSync(root, { recursive: true, force: true });
 }
 
 /** Starts (once per process, or after `stopMock`) the mock server and its agent dir; returns the handle. */
@@ -145,8 +148,7 @@ export function startMock(): Mock {
 	// setupVersion matches Af's omp so the first-run wizard never blocks a session; enabledModels leaves only the mock selectable.
 	writeFileSync(
 		join(agentDir, "config.yml"),
-		// spelling.autocomplete off: the n-gram completer writes agent/predict on exit, after the dir is gone.
-		["modelRoles:", `  default: ${MOCK_PROVIDER}/mock-1`, "setupVersion: 3", "enabledModels:", `  - ${MOCK_PROVIDER}/mock-1`, `  - ${MOCK_PROVIDER}/mock-2`, "collab:", "  autoStart: view", "spelling:", "  autocomplete: off", ""].join("\n"),
+		["modelRoles:", `  default: ${MOCK_PROVIDER}/mock-1`, "setupVersion: 3", "enabledModels:", `  - ${MOCK_PROVIDER}/mock-1`, `  - ${MOCK_PROVIDER}/mock-2`, "collab:", "  autoStart: view", ""].join("\n"),
 	);
 
 	// Every omp and daemon this process starts (daemon, tmux, PTY) inherits these.
@@ -156,6 +158,7 @@ export function startMock(): Mock {
 	stopper = () => {
 		server.stop(true);
 		rmSync(agentRoot, { recursive: true, force: true });
+		stopped.push(agentRoot);
 	};
 
 	mock = {
