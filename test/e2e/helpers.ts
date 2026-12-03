@@ -232,7 +232,10 @@ export async function removeTestSessions(...cwds: string[]): Promise<string[]> {
 	for (const dir of storeDirs) {
 		if (!existsSync(dir)) continue;
 		const names = readdirSync(dir);
-		const stems = new Set(names.flatMap((n) => /^\.?(.+)\.jsonl(\.lock\.os)?$/.exec(n)?.[1] ?? []));
+		// A session's artifact dir can outlive its .jsonl: omp may write a subagent's files while exiting, after the sweep.
+		const stems = new Set(
+			names.flatMap((n) => /^\.?(.+)\.jsonl(\.lock\.os)?$/.exec(n)?.[1] ?? (/^\d{4}-\d\d-\d\dT[\d-]+Z_[0-9a-f-]{36}$/.test(n) ? [n] : [])),
+		);
 		for (const stem of stems) {
 			for (const name of [`${stem}.jsonl`, stem, `.${stem}.jsonl.lock.os`]) {
 				if (!names.includes(name)) continue;
