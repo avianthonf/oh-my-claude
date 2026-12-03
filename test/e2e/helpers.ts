@@ -45,6 +45,25 @@ export function mockEnv(): Record<string, string> {
 export function tmuxEnv(extra: Record<string, string> = {}): string {
 	return ["env", ...Object.entries({ ...mockEnv(), ...extra }).map(([k, v]) => `${k}=${v}`)].join(" ");
 }
+/** Long-polls `events` until a pending dialog matches `pred`. */
+export async function waitUi(
+	client: DaemonClient,
+	chat: string,
+	sessionId: string,
+	pred: (p: PendingUi) => boolean,
+	deadlineMs = 600_000,
+): Promise<PendingUi> {
+	let cursor = 0;
+	const deadline = Date.now() + deadlineMs;
+	while (Date.now() < deadline) {
+		const d = data<EventsData>(await client.call(chat, "events", { sessionId, cursor, wait_ms: 5000 }));
+		cursor = d.cursor;
+		const hit = d.pendingUi.find(pred);
+		if (hit) return hit;
+	}
+	throw new Error("timed out waiting for pending UI");
+}
+
 
 /** Fresh OMC_HOME with a daemon started on it; returns a client bound to it. Removed by the file's reaper. */
 export async function setupHome(): Promise<{ home: string; client: DaemonClient }> {

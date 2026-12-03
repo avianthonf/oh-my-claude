@@ -40,9 +40,18 @@ interface Mock {
 	requests: MockRequest[];
 	/** Replaces the responder for the next requests; `reset` restores the default script. */
 	respond(fn: Responder): void;
+	/** Replies to the next turn requests (not side or title requests) in order, then falls back to the responder. */
+	queue(...replies: Reply[]): void;
 	reset(): void;
 	/** Requests the mock received whose last user message contains `needle`. */
 	asked(needle: string): MockRequest[];
+}
+
+/** The text of a user message: a plain string, or the text parts of an array content. */
+function userText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content.map((p) => (p && typeof p === "object" && "text" in p && typeof p.text === "string" ? p.text : "")).join("\n");
 }
 
 let mock: Mock | undefined;
@@ -54,6 +63,7 @@ export function startMock(): Mock {
 	const agentDir = join(agentRoot, "agent");
 	mkdirSync(agentDir, { recursive: true });
 	let responder: Responder = defaultResponder;
+	let queued: Reply[] = [];
 	const requests: MockRequest[] = [];
 
 	const server = Bun.serve({
@@ -74,11 +84,13 @@ export function startMock(): Mock {
 				model: body.model,
 				messages: body.messages,
 				tools: (body.tools ?? []).map((t) => t.function?.name ?? "?"),
-				lastUser: typeof lastUser?.content === "string" ? lastUser.content : JSON.stringify(lastUser?.content ?? ""),
+				lastUser: userText(lastUser?.content),
 				side: !body.tools?.length,
 			};
 			requests.push(request);
-			let reply = await responder(request);
+			let reply: Reply;
+			if (!request.side && !request.lastUser.trimStart().startsWith("<title-request>") && queued.length) reply = queued.shift() as Reply;
+			else reply = await responder(request);
 			while (typeof reply === "object" && reply !== null && "delayMs" in reply) {
 				await Bun.sleep(reply.delayMs);
 				reply = reply.reply;
@@ -144,8 +156,12 @@ export function startMock(): Mock {
 		respond(fn) {
 			responder = fn;
 		},
+		queue(...replies) {
+			queued = [...queued, ...replies];
+		},
 		reset() {
 			responder = defaultResponder;
+			queued = [];
 			requests.length = 0;
 		},
 		asked(needle) {
