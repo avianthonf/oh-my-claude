@@ -122,3 +122,56 @@ function intentOf(args: unknown): string | undefined {
 	const s = typeof a?.i === "string" ? a.i : typeof a?.intent === "string" ? a.intent : undefined;
 	return s === undefined ? undefined : cut(s, ARG_CAP);
 }
+
+/** Byte budget for one `events` page. */
+export const EVENTS_BUDGET_BYTES = 100_000;
+/** Longest string kept verbatim in a `detail=full` event. */
+export const FIELD_CAP_BYTES = 8_192;
+
+/** Deep-copies `ev`, cutting every string over FIELD_CAP_BYTES and flagging the event `truncated`. */
+export function capEvent(ev: SessionEvent): SessionEvent {
+	let truncated = false;
+	const walk = (v: unknown): unknown => {
+		if (typeof v === "string") {
+			if (v.length <= FIELD_CAP_BYTES) return v;
+			truncated = true;
+			return `${v.slice(0, FIELD_CAP_BYTES)}…[truncated ${v.length - FIELD_CAP_BYTES} chars]`;
+		}
+		if (Array.isArray(v)) return v.map(walk);
+		if (v !== null && typeof v === "object") {
+			return Object.fromEntries(Object.entries(v as Obj).map(([k, x]) => [k, walk(x)]));
+		}
+		return v;
+	};
+	const out = walk(ev) as Obj;
+	if (truncated) out.truncated = true;
+	return out as SessionEvent;
+}
+
+/**
+ * Maps stored events to a page of at most `budget` bytes of JSON. Events `summarize` drops are skipped but
+ * still advance the cursor. The first event is always included. `cursor` is the seq of the last event consumed.
+ */
+export function pageEvents(
+	stored: StoredEvent[],
+	full: boolean,
+	budget = EVENTS_BUDGET_BYTES,
+): { events: { seq: number; at: string; ev: SessionEvent }[]; cursor: number | undefined; more: boolean } {
+	const events: { seq: number; at: string; ev: SessionEvent }[] = [];
+	let cursor: number | undefined;
+	let bytes = 0;
+	for (const e of stored) {
+		const ev = full ? capEvent(e.ev) : summarize(e.ev);
+		if (!ev) {
+			cursor = e.seq;
+			continue;
+		}
+		const item = { seq: e.seq, at: e.at, ev };
+		const size = Buffer.byteLength(JSON.stringify(item));
+		if (events.length > 0 && bytes + size > budget) return { events, cursor, more: true };
+		events.push(item);
+		bytes += size;
+		cursor = e.seq;
+	}
+	return { events, cursor, more: false };
+}

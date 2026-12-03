@@ -135,6 +135,7 @@ const tools: ToolDef[] = [
 			"- Omit cursor to continue from where this chat left off. Pass a cursor only to re-read.",
 			"- wait_ms (max 45000) blocks until something new happens. Loop on it while a turn runs.",
 			"- detail=summary by default. Use full only for a specific turn you need verbatim.",
+			"- Each call returns at most ~100 KB; more:true means call again (the cursor already points past what you got).",
 		].join("\n"),
 		shape: {
 			chat,
