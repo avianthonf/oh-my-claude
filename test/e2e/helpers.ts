@@ -215,8 +215,15 @@ function storeDirOf(cwd: string, root: string): string {
  */
 export async function removeTestSessions(...cwds: string[]): Promise<string[]> {
 	const root = join(homedir(), ".omp", "agent", "sessions");
-	// The parent still exists after a dir is removed, so its resolved path (/tmp → /private/tmp) stays known.
-	const prefixes = [...new Set(cwds.flatMap((d) => [d, join(realpathSync(dirname(d)), basename(d))]))];
+	// Matching needs the resolved path too (/tmp → /private/tmp); resolve the parent, which usually outlives the dir.
+	const resolved = (d: string): string => {
+		try {
+			return join(realpathSync(dirname(d)), basename(d));
+		} catch {
+			return d;
+		}
+	};
+	const prefixes = [...new Set(cwds.flatMap((d) => [d, resolved(d)]))];
 	const storeDirs = new Set(prefixes.map((p) => storeDirOf(p, root)));
 	for (const s of await scanStored(Number.POSITIVE_INFINITY)) {
 		if (prefixes.some((p) => s.cwd === p || s.cwd.startsWith(`${p}/`))) storeDirs.add(dirname(s.sessionFile));
