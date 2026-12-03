@@ -1,11 +1,15 @@
-import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installLauncher } from "../../src/wrap/launcher.ts";
-import { teardown, installReaper, trackHome } from "./helpers.ts";
+import { cleanupTemp, teardown, installReaper, tempDir, trackHome } from "./helpers.ts";
 
 installReaper();
+
+afterEach(async () => {
+	await cleanupTemp();
+});
 
 /** Runs `cmd` with the given env; `stdin` is written then closed. */
 async function run(cmd: string[], env: Record<string, string>, stdin?: string) {
@@ -26,8 +30,8 @@ describe.skipIf(!process.env.OMC_E2E)("oh-my-claude launcher on a clean PATH", (
 	test("remote status and mcp tools/list work through the installed launcher", async () => {
 		const realOmp = Bun.which("omp");
 		expect(realOmp).toBeTruthy();
-		const home = mkdtempSync(join(tmpdir(), "omc-launch-home-"));
-		const tmpbin = mkdtempSync(join(tmpdir(), "omc-launch-bin-"));
+		const home = tempDir("omc-launch-home-");
+		const tmpbin = tempDir("omc-launch-bin-");
 		const omcHome = join(home, "run");
 		trackHome(omcHome);
 		try {
@@ -63,8 +67,6 @@ describe.skipIf(!process.env.OMC_E2E)("oh-my-claude launcher on a clean PATH", (
 			expect(list?.result?.tools?.length ?? 0).toBeGreaterThan(0);
 		} finally {
 			teardown(omcHome);
-			rmSync(home, { recursive: true, force: true });
-			rmSync(tmpbin, { recursive: true, force: true });
 		}
 	}, 120_000);
 });

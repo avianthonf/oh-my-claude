@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync } from "node:fs";
 import { join } from "node:path";
 import { childEnv } from "../../src/daemon/exec.ts";
 import { resolveOmp } from "../../src/daemon/omp.ts";
 import { PtyChild } from "../../src/daemon/pty.ts";
 import { paths } from "../../src/protocol.ts";
-import { data, readIfExists, removeStoredUnder, setupHome, teardown, installReaper } from "./helpers.ts";
+import { cleanupTemp, data, readIfExists, setupHome, teardown, installReaper, tempDir } from "./helpers.ts";
 
 installReaper();
 
@@ -14,6 +13,7 @@ const EXTENSION = join(import.meta.dir, "..", "..", "src", "extension", "index.t
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
 	for (const c of cleanups.splice(0).reverse()) await c();
+	await cleanupTemp();
 });
 
 interface AuditLine {
@@ -33,9 +33,7 @@ describe.skipIf(!process.env.OMC_E2E)("extension binding", () => {
 	test("a second omp claiming a bound session id is rejected; the original stays bound", async () => {
 		const { home, client } = await setupHome();
 		cleanups.push(() => teardown(home));
-		const cwd = mkdtempSync(join(tmpdir(), "omc-cwd-"));
-		cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
-		cleanups.push(async () => void (await removeStoredUnder(cwd)));
+		const cwd = tempDir("omc-cwd-");
 
 		const sid = data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd })).sessionId;
 		const first = auditOf(home).find((a) => a.op === "ext_hello" && a.sessionId === sid);
@@ -70,12 +68,9 @@ describe.skipIf(!process.env.OMC_E2E)("extension binding", () => {
 	test("two copies of the extension in one omp process connect once", async () => {
 		const { home } = await setupHome();
 		cleanups.push(() => teardown(home));
-		const cwd = mkdtempSync(join(tmpdir(), "omc-cwd-"));
-		cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
-		cleanups.push(async () => void (await removeStoredUnder(cwd)));
+		const cwd = tempDir("omc-cwd-");
 		// A copy at another path is a separate module instance, as with the daemon's `-e` plus the installed plugin.
-		const copy = mkdtempSync(join(tmpdir(), "omc-extcopy-"));
-		cleanups.push(() => rmSync(copy, { recursive: true, force: true }));
+		const copy = tempDir("omc-extcopy-");
 		cpSync(join(import.meta.dir, "..", "..", "src"), join(copy, "src"), { recursive: true });
 
 		const omp = resolveOmp();

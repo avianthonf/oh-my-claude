@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { DaemonClient } from "../../src/mcp/daemon-client.ts";
 import type { RunView } from "../../src/daemon/run-state.ts";
 import type { SessionInfo } from "../../src/protocol.ts";
-import { data, installReaper, readIfExists, removeStoredUnder, setupHome, teardown } from "./helpers.ts";
+import { cleanupTemp, data, installReaper, readIfExists, setupHome, tempDir, teardown } from "./helpers.ts";
 
 installReaper();
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
 	for (const c of cleanups.splice(0)) await c();
+	await cleanupTemp();
 });
 
 type View = RunView & { howToAnswer?: string[] };
@@ -31,11 +31,7 @@ describe.skipIf(!process.env.OMC_E2E)("§3 visibility on omp --resume", () => {
 		const { home, client } = await setupHome();
 		const tmuxName = `omc-e2e-vis-${process.pid}`;
 		cleanups.push(() => teardown(home, tmuxName));
-		const cwd = mkdtempSync(join(tmpdir(), "omc-vis-"));
-		cleanups.push(async () => {
-			await removeStoredUnder(cwd);
-			rmSync(cwd, { recursive: true, force: true });
-		});
+		const cwd = tempDir("omc-vis-");
 
 		const sid = data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd, plan: true })).sessionId;
 

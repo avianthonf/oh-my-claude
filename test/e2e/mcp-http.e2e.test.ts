@@ -1,19 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { readRemote, sha256Hex, writeRemote } from "../../src/remote/config.ts";
 import { type Envelope, type PendingUi, paths } from "../../src/protocol.ts";
-import { installReaper, readIfExists, REPO, removeStoredUnder, setupHome, teardown } from "./helpers.ts";
+import { cleanupTemp, installReaper, readIfExists, REPO, setupHome, teardown, tempDir } from "./helpers.ts";
 
 installReaper();
 
 const cleanups: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => {
 	for (const c of cleanups.splice(0).reverse()) await c();
+	await cleanupTemp();
 });
 
 const TOKEN = "e2e-tailnet-token";
@@ -69,9 +69,7 @@ describe.skipIf(!process.env.OMC_E2E)("MCP client over the real HTTP /mcp", () =
 		const mcp = await mcpClient(home);
 		expect((await mcp.tools()).sort()).toEqual(["agents", "answer", "close_session", "control", "events", "exec", "link", "message", "rpc_raw", "sessions", "status", "takeover"]);
 
-		const cwd = mkdtempSync(join(tmpdir(), "omc-cwd-"));
-		cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
-		cleanups.push(() => removeStoredUnder(cwd));
+		const cwd = tempDir("omc-cwd-");
 
 		const sid = ok<{ sessionId: string }>(await mcp.call("sessions", { action: "open", cwd })).sessionId;
 		// message blocks until the run leaves running (here: the plan review makes it waiting); watch events meanwhile.
@@ -128,9 +126,7 @@ describe.skipIf(!process.env.OMC_E2E)("MCP client over the real HTTP /mcp", () =
 		const tmuxName = `omc-e2e-http-${process.pid}`;
 		cleanups.push(() => teardown(home, tmuxName));
 		const mcp = await mcpClient(home);
-		const cwd = mkdtempSync(join(tmpdir(), "omc-live-"));
-		cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
-		cleanups.push(() => removeStoredUnder(cwd));
+		const cwd = tempDir("omc-live-");
 		const overlay = join(cwd, "collab.yml");
 		// A turn with an obvious next step: the predictor skips trivial exchanges ("Reply with exactly: ok").
 		writeFileSync(join(cwd, "calc.py"), "def add(a, b):\n    return a - b\n");

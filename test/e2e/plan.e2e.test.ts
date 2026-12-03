@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { data, readIfExists, removeStoredUnder, setupHome, teardown, waitUi, installReaper } from "./helpers.ts";
+import { cleanupTemp, data, readIfExists, setupHome, teardown, waitUi, installReaper, tempDir } from "./helpers.ts";
 
 installReaper();
 
 const cleanups: (() => void)[] = [];
-afterEach(() => {
+afterEach(async () => {
 	for (const c of cleanups.splice(0)) c();
+	await cleanupTemp();
 });
 
 describe.skipIf(!process.env.OMC_E2E)("plan flow on a daemon-spawned session", () => {
@@ -17,11 +17,10 @@ describe.skipIf(!process.env.OMC_E2E)("plan flow on a daemon-spawned session", (
 		cleanups.push(() => teardown(home));
 		// Whatever the user's omp config starts in, open must leave the session in the mode it was asked for.
 		const planActive = async (plan: boolean): Promise<boolean> => {
-			const cwd = mkdtempSync(join(tmpdir(), "omc-cwd-"));
+			const cwd = tempDir("omc-cwd-");
 			const sid = data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd, plan })).sessionId;
 			const modes = data<unknown>(await client.call("chatA", "rpc_raw", { sessionId: sid, frame: { type: "x_mode_get" } }));
 			await client.call("chatA", "sessions", { action: "close", sessionId: sid });
-			await removeStoredUnder(cwd);
 			return JSON.stringify(modes).includes('"plan":{"status":"active"');
 		};
 		expect(await planActive(false)).toBe(false);
@@ -31,7 +30,7 @@ describe.skipIf(!process.env.OMC_E2E)("plan flow on a daemon-spawned session", (
 	test("refine with feedback, then execute, produces both files", async () => {
 		const { home, client } = await setupHome();
 		cleanups.push(() => teardown(home));
-		const cwd = mkdtempSync(join(tmpdir(), "omc-cwd-"));
+		const cwd = tempDir("omc-cwd-");
 
 		const opened = data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd, plan: true }));
 		const sid = opened.sessionId;

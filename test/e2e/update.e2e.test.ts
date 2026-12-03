@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { childEnv } from "../../src/daemon/exec.ts";
@@ -8,13 +8,14 @@ import { resolveOmp } from "../../src/daemon/omp.ts";
 import { PtyChild } from "../../src/daemon/pty.ts";
 import { DaemonClient } from "../../src/mcp/daemon-client.ts";
 import { paths } from "../../src/protocol.ts";
-import { REPO, data, readIfExists, removeStoredUnder, teardown, installReaper, trackHome, trackPid } from "./helpers.ts";
+import { REPO, data, readIfExists, teardown, installReaper, trackHome, trackPid, cleanupTemp, tempDir } from "./helpers.ts";
 
 installReaper();
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
 	for (const c of cleanups.splice(0).reverse()) await c();
+	await cleanupTemp();
 });
 
 interface AuditLine {
@@ -42,8 +43,7 @@ async function waitAudit(home: string, pred: (a: AuditLine) => boolean, ms: numb
 describe.skipIf(!process.env.OMC_E2E)("plugin update", () => {
 	test("a busy spawned session survives a daemon update: drained after its turn, restored and reattached", async () => {
 		// An "installed plugin" we can update in place: a copy of src with the repo's dependencies.
-		const plugin = mkdtempSync(join(tmpdir(), "omc-plugin-"));
-		cleanups.push(() => rmSync(plugin, { recursive: true, force: true }));
+		const plugin = tempDir("omc-plugin-");
 		cpSync(join(REPO, "src"), join(plugin, "src"), { recursive: true });
 		cpSync(join(REPO, "package.json"), join(plugin, "package.json"));
 		symlinkSync(join(REPO, "node_modules"), join(plugin, "node_modules"));
@@ -61,9 +61,7 @@ describe.skipIf(!process.env.OMC_E2E)("plugin update", () => {
 		while (!existsSync(paths(home).secrets)) await Bun.sleep(100);
 		const client = new DaemonClient(home);
 
-		const cwd = mkdtempSync(join(tmpdir(), "omc-cwd-"));
-		cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
-		cleanups.push(async () => void (await removeStoredUnder(cwd)));
+		const cwd = tempDir("omc-cwd-");
 		const sid = data<{ sessionId: string }>(
 			await client.call("chatA", "sessions", { action: "open", cwd, plan: false }),
 		).sessionId;

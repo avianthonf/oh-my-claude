@@ -1,21 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { data, setupHome, teardown, waitUi, installReaper } from "./helpers.ts";
+import { cleanupTemp, data, setupHome, teardown, waitUi, installReaper, tempDir } from "./helpers.ts";
 
 installReaper();
 
 const cleanups: (() => void)[] = [];
-afterEach(() => {
+afterEach(async () => {
 	for (const c of cleanups.splice(0)) c();
+	await cleanupTemp();
 });
 
 describe.skipIf(!process.env.OMC_E2E)("extension reconnect after an omp restart", () => {
 	test("plan keep restarts omp; the extension reconnects and planReview is supported again", async () => {
 		const { home, client } = await setupHome();
 		cleanups.push(() => teardown(home));
-		const cwd = mkdtempSync(join(tmpdir(), "omc-cwd-"));
+		const cwd = tempDir("omc-cwd-");
 
 		const opened = data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd, plan: true }));
 		const sid = opened.sessionId;

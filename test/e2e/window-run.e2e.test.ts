@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { RunView } from "../../src/daemon/run-state.ts";
 import { paths, type SessionInfo } from "../../src/protocol.ts";
-import { data, installReaper, REPO, removeStoredUnder, setupHome, startDaemon, teardown } from "./helpers.ts";
+import { cleanupTemp, data, installReaper, REPO, setupHome, startDaemon, teardown, tempDir } from "./helpers.ts";
 import type { DaemonClient } from "../../src/mcp/daemon-client.ts";
 
 installReaper();
@@ -13,6 +12,7 @@ installReaper();
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
 	for (const c of cleanups.splice(0).reverse()) await c();
+	await cleanupTemp();
 });
 
 /** Async poll: resolves once `probe` returns a value, or fails at the deadline. */
@@ -49,12 +49,7 @@ async function startLive(client: DaemonClient, tmuxName: string, home: string, c
 }
 
 function cwdAndCleanup(prefix: string): string {
-	const cwd = mkdtempSync(join(tmpdir(), prefix));
-	cleanups.push(async () => {
-		await removeStoredUnder(cwd);
-		rmSync(cwd, { recursive: true, force: true });
-	});
-	return cwd;
+	return tempDir(prefix);
 }
 
 /** Waits until nothing listens on this home's socket (the daemon has exited). */

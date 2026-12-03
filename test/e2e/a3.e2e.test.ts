@@ -1,24 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DaemonClient } from "../../src/mcp/daemon-client.ts";
 import type { SessionInfo } from "../../src/protocol.ts";
-import { data, installReaper, readIfExists, REPO, removeStoredUnder, setupHome, teardown } from "./helpers.ts";
+import { cleanupTemp, data, installReaper, readIfExists, REPO, setupHome, teardown, tempDir } from "./helpers.ts";
 
 installReaper();
 
 const cleanups: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => {
 	for (const c of cleanups.splice(0).reverse()) await c();
+	await cleanupTemp();
 });
 
 function tempCwd(prefix = "omc-cwd-"): string {
-	const cwd = mkdtempSync(join(tmpdir(), prefix));
-	cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
-	cleanups.push(() => removeStoredUnder(cwd));
-	return cwd;
+	return tempDir(prefix);
 }
 
 /** Polls `probe` every second until it returns a value. */

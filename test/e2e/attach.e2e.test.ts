@@ -1,16 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Envelope, type SessionInfo } from "../../src/protocol.ts";
-import { data, readIfExists, REPO, removeStoredUnder, setupHome, teardown, installReaper } from "./helpers.ts";
+import { data, readIfExists, REPO, setupHome, teardown, installReaper, cleanupTemp, tempDir } from "./helpers.ts";
 
 installReaper();
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
 	for (const c of cleanups.splice(0)) await c();
+	await cleanupTemp();
 });
 
 /** Async poll: resolves once `probe` returns a value, or fails at the deadline. */
@@ -33,11 +32,7 @@ describe.skipIf(!process.env.OMC_E2E)("two chats on one live tmux session", () =
 		const { home, client } = await setupHome();
 		const tmuxName = `omc-e2e-attach-${process.pid}`;
 		cleanups.push(() => teardown(home, tmuxName));
-		const cwd = mkdtempSync(join(tmpdir(), "omc-live-"));
-		cleanups.push(async () => {
-			await removeStoredUnder(cwd);
-			rmSync(cwd, { recursive: true, force: true });
-		});
+		const cwd = tempDir("omc-live-");
 
 		execFileSync("tmux", [
 			"-L", tmuxName, "new-session", "-d", "-s", "live", "-x", "200", "-y", "50",

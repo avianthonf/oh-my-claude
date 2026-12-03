@@ -1,8 +1,8 @@
 import { afterAll, expect } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join, relative } from "node:path";
 import { DaemonClient } from "../../src/mcp/daemon-client.ts";
 import { type Envelope, type PendingUi, paths } from "../../src/protocol.ts";
 import { scanStored } from "../../src/daemon/stored.ts";
@@ -35,7 +35,7 @@ export async function startDaemon(home: string): Promise<DaemonClient> {
 	return client;
 }
 
-/** Fresh OMC_HOME with a daemon started on it; returns a client bound to it. */
+/** Fresh OMC_HOME with a daemon started on it; returns a client bound to it. Removed by the file's reaper. */
 export async function setupHome(): Promise<{ home: string; client: DaemonClient }> {
 	const home = mkdtempSync(join(tmpdir(), "omc-e2e-"));
 	trackHome(home);
@@ -166,23 +166,79 @@ export async function reapAll(): Promise<number[]> {
 export function installReaper(): void {
 	afterAll(async () => {
 		const left = await reapAll();
+		// Homes go only after their daemons are dead; their omp sessions go with them.
+		const done = [...homes];
 		homes.clear();
 		pids.clear();
+		await cleanupTemp(...done);
+		// An omp that was still exiting during a test's cleanup may have written its session again: sweep once more.
+		await removeTestSessions(...created.splice(0), ...done);
 		expect(left).toEqual([]);
 	}, 30_000);
 }
+
+/** Temp dirs this file created with `tempDir` and has not cleaned up yet. */
+const temps: string[] = [];
+/** Every dir this file created, kept until the reaper's final session sweep. */
+const created: string[] = [];
+
+/** `mkdtemp` under the OS temp dir, removed (with every omp session started in it) by `cleanupTemp`. */
+export function tempDir(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	temps.push(dir);
+	created.push(dir);
+	return dir;
+}
+
+/** Removes every `tempDir` so far (plus `extra` dirs) and the omp sessions under them. Returns what it deleted. */
+export async function cleanupTemp(...extra: string[]): Promise<string[]> {
+	const dirs = [...temps.splice(0), ...extra];
+	const deleted = await removeTestSessions(...dirs);
+	for (const d of dirs) {
+		if (!existsSync(d)) continue;
+		rmSync(d, { recursive: true, force: true });
+		deleted.push(d);
+	}
+	return deleted;
+}
+
+/** omp's store dir for sessions started in `cwd`: ~/.omp/agent/sessions/<cwd, home-relative, "/" → "-">. */
+function storeDirOf(cwd: string, root: string): string {
+	const rel = cwd.startsWith(`${homedir()}/`) ? relative(homedir(), cwd) : cwd.slice(1);
+	return join(root, `-${rel.replaceAll("/", "-")}`);
+}
+
 /**
- * Deletes stored omp sessions whose cwd is one of `dirs` or inside it. e2e runs spawn real omp sessions,
- * which write to the real ~/.omp store, so each test removes its own. Call before the dirs are removed.
+ * Deletes the omp sessions started in `cwds` (dirs the test created itself) or below them: each session's
+ * `.jsonl`, its artifact dir (subagents, blobs, local) and its `.<file>.lock.os`, then the store dir if empty.
+ * Turn-less sessions, which have only a lock file, are covered too. Works after the dirs are removed as well.
  */
-export async function removeStoredUnder(...dirs: string[]): Promise<number> {
-	const prefixes = dirs.flatMap((d) => (existsSync(d) ? [d, realpathSync(d)] : [d]));
-	let removed = 0;
+export async function removeTestSessions(...cwds: string[]): Promise<string[]> {
+	const root = join(homedir(), ".omp", "agent", "sessions");
+	// The parent still exists after a dir is removed, so its resolved path (/tmp → /private/tmp) stays known.
+	const prefixes = [...new Set(cwds.flatMap((d) => [d, join(realpathSync(dirname(d)), basename(d))]))];
+	const storeDirs = new Set(prefixes.map((p) => storeDirOf(p, root)));
 	for (const s of await scanStored(Number.POSITIVE_INFINITY)) {
-		if (prefixes.some((p) => s.cwd === p || s.cwd.startsWith(`${p}/`))) {
-			rmSync(s.sessionFile, { force: true });
-			removed++;
+		if (prefixes.some((p) => s.cwd === p || s.cwd.startsWith(`${p}/`))) storeDirs.add(dirname(s.sessionFile));
+	}
+	const deleted: string[] = [];
+	for (const dir of storeDirs) {
+		if (!existsSync(dir)) continue;
+		const names = readdirSync(dir);
+		const stems = new Set(names.flatMap((n) => /^\.?(.+)\.jsonl(\.lock\.os)?$/.exec(n)?.[1] ?? []));
+		for (const stem of stems) {
+			for (const name of [`${stem}.jsonl`, stem, `.${stem}.jsonl.lock.os`]) {
+				if (!names.includes(name)) continue;
+				rmSync(join(dir, name), { recursive: true, force: true });
+				deleted.push(join(dir, name));
+			}
+		}
+		try {
+			rmdirSync(dir);
+			deleted.push(dir);
+		} catch {
+			// not empty: something else lives here, leave it
 		}
 	}
-	return removed;
+	return deleted;
 }

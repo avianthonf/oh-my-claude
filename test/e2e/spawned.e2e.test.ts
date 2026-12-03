@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DaemonClient } from "../../src/mcp/daemon-client.ts";
 import { type Envelope, type SessionInfo } from "../../src/protocol.ts";
-import { data, REPO, setupHome, teardown, installReaper } from "./helpers.ts";
+import { cleanupTemp, data, REPO, setupHome, teardown, installReaper, tempDir } from "./helpers.ts";
 
 installReaper();
 
 const cleanups: (() => void)[] = [];
-afterEach(() => {
+afterEach(async () => {
 	for (const c of cleanups.splice(0)) c();
+	await cleanupTemp();
 });
 
 /** Async poll: resolves once `probe` returns a value, or fails at the deadline. */
@@ -28,7 +28,7 @@ async function poll<T>(probe: () => Promise<T | undefined>, deadlineMs: number, 
 /** Starts omp in a detached tmux session under this OMC_HOME and waits until the daemon lists it live. */
 async function startSession(home: string, client: DaemonClient, tmuxName: string): Promise<SessionInfo> {
 	cleanups.push(() => teardown(home, tmuxName));
-	const cwd = mkdtempSync(join(tmpdir(), "omc-live-"));
+	const cwd = tempDir("omc-live-");
 	// Collab autostart publishes the session to `omp collab list`; an overlay keeps the user's own config untouched.
 	const overlay = join(cwd, "collab.yml");
 	writeFileSync(overlay, "collab:\n  autoStart: view\n");

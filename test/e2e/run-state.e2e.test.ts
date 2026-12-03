@@ -1,26 +1,23 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scanSubagents } from "../../src/daemon/subagents.ts";
 import type { RunView, SubagentObs } from "../../src/daemon/run-state.ts";
 import type { SessionInfo } from "../../src/protocol.ts";
-import { data, installReaper, readIfExists, removeStoredUnder, setupHome, teardown } from "./helpers.ts";
+import { cleanupTemp, data, installReaper, readIfExists, setupHome, tempDir, teardown } from "./helpers.ts";
 
 installReaper();
 
 const cleanups: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => {
 	for (const c of cleanups.splice(0).reverse()) await c();
+	await cleanupTemp();
 });
 
 describe.skipIf(!process.env.OMC_E2E)("§4.2 run state", () => {
 	test("running while a background subagent works, completed only after it and the main agent are done; runs are distinct", async () => {
 		const { home, client } = await setupHome();
 		cleanups.push(() => teardown(home));
-		const cwd = mkdtempSync(join(tmpdir(), "omc-run-"));
-		cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
-		cleanups.push(() => removeStoredUnder(cwd));
+		const cwd = tempDir("omc-run-");
 		const sid = data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd, plan: false })).sessionId;
 		const sessionFile = data<{ sessions: SessionInfo[] }>(await client.call("chatA", "sessions", { action: "list" })).sessions.find(
 			(s) => s.sessionId === sid,

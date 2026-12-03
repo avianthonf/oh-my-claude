@@ -1,12 +1,15 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { afterEach, describe, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { type SessionInfo } from "../../src/protocol.ts";
 import { installShim } from "../../src/wrap/shim.ts";
-import { data, REPO, setupHome, teardown, installReaper } from "./helpers.ts";
+import { cleanupTemp, data, REPO, setupHome, teardown, installReaper, tempDir } from "./helpers.ts";
 
 installReaper();
+
+afterEach(async () => {
+	await cleanupTemp();
+});
 
 /** Async poll: resolves once `probe` returns a value, or fails at the deadline. */
 async function poll<T>(probe: () => Promise<T | undefined>, deadlineMs: number, what: string): Promise<T> {
@@ -24,8 +27,8 @@ const wrapSocks = (root: string): string[] => readdirSync(root).filter((f) => /^
 describe.skipIf(!process.env.OMC_E2E)("omp launched through the shim is wrapped exactly once", () => {
 	test("shim wraps real omp: socket, TUI, daemon hello, screen control, clean exit", async () => {
 		const { home, client } = await setupHome();
-		const shimDir = mkdtempSync(join(tmpdir(), "omc-shimbin-"));
-		const cwd = mkdtempSync(join(tmpdir(), "omc-shimcwd-"));
+		const shimDir = tempDir("omc-shimbin-");
+		const cwd = tempDir("omc-shimcwd-");
 		const realOmp = Bun.which("omp");
 		expect(realOmp).toBeTruthy();
 
@@ -115,8 +118,6 @@ describe.skipIf(!process.env.OMC_E2E)("omp launched through the shim is wrapped 
 				proc.kill();
 			}
 		} finally {
-			rmSync(shimDir, { recursive: true, force: true });
-			rmSync(cwd, { recursive: true, force: true });
 			teardown(home);
 		}
 	}, 600_000);
