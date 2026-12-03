@@ -21,6 +21,8 @@ interface ToolDef {
 	description: string;
 	shape: z.ZodRawShape;
 	annotations: ToolAnnotations;
+	/** Args the tool always sends, merged over the caller's; lets one daemon op back several tools. */
+	fixedArgs?: Record<string, unknown>;
 }
 
 /** Builds the annotation set every tool carries; open-world is always false (the daemon is local). */
@@ -44,13 +46,12 @@ const tools: ToolDef[] = [
 			"- list {limit?, cursor?}: live sessions plus the 10 most recent stored ones. Pass nextCursor back as cursor for older stored sessions; limit (1-100) sets the page size. Call it first in a conversation.",
 			"- open {cwd, resume?, model?, plan=true}: start a new omp in any folder. It starts in plan mode unless plan=false.",
 			"- attach/detach: join or leave a session. Any session-scoped call attaches implicitly.",
-			"- takeover: convert a live window you can't fully control into a daemon-managed one (only when idle with an empty queue). Afterwards use link {access:control} to give the human a window.",
-			"- close, rename.",
+			"- rename.",
 			"If attachedChats lists another chat, someone else is also driving this session. Coordinate with the user before acting.",
 		].join("\n"),
 		shape: {
 			chat,
-			action: z.enum(["list", "open", "attach", "detach", "close", "rename", "takeover"]),
+			action: z.enum(["list", "open", "attach", "detach", "rename"]),
 			sessionId: sessionId.optional(),
 			cwd: z.string().optional().describe("Required for open."),
 			resume: z.string().optional(),
@@ -60,7 +61,7 @@ const tools: ToolDef[] = [
 			cursor: z.number().int().nonnegative().optional().describe("nextCursor from a previous list call."),
 			name: z.string().optional().describe("Required for rename."),
 		},
-		annotations: annotate("Sessions", { destructive: true }),
+		annotations: annotate("Sessions"),
 	},
 	{
 		name: "message",
@@ -145,7 +146,7 @@ const tools: ToolDef[] = [
 			detail: z.enum(["summary", "full"]).default("summary"),
 			wait_ms: z.number().int().nonnegative().max(MAX_WAIT_MS).optional(),
 		},
-		annotations: annotate("Read events", { readOnly: true }),
+		annotations: annotate("Read events", { destructive: true }),
 	},
 	{
 		name: "answer",
@@ -163,7 +164,7 @@ const tools: ToolDef[] = [
 			requestId: z.string().min(1),
 			value: z.unknown(),
 		},
-		annotations: annotate("Answer pending UI"),
+		annotations: annotate("Answer pending UI", { destructive: true }),
 	},
 	{
 		name: "agents",
@@ -214,7 +215,7 @@ const tools: ToolDef[] = [
 			sessionId,
 			access: z.enum(["view", "control"]).default("view"),
 		},
-		annotations: annotate("Collab link", { readOnly: true, idempotent: true }),
+		annotations: annotate("Collab link", { destructive: true }),
 	},
 	{
 		name: "rpc_raw",
@@ -229,6 +230,26 @@ const tools: ToolDef[] = [
 			frame: z.object({ type: z.string().min(1) }).passthrough(),
 		},
 		annotations: annotate("Raw RPC", { destructive: true }),
+	},
+	{
+		name: "close_session",
+		title: "Close session",
+		op: "sessions",
+		fixedArgs: { action: "close" },
+		description: "Close a session's omp process (spawned sessions) or forget it. Only when the user asks.",
+		shape: { chat, sessionId },
+		annotations: annotate("Close session", { destructive: true }),
+	},
+	{
+		name: "takeover",
+		title: "Takeover session",
+		op: "sessions",
+		fixedArgs: { action: "takeover" },
+		description: [
+			"Convert a live window you can't fully control into a daemon-managed one (only when idle with an empty queue). Afterwards use link {access:control} to give the human a window.",
+		].join("\n"),
+		shape: { chat, sessionId },
+		annotations: annotate("Takeover session", { destructive: true }),
 	},
 ];
 
@@ -307,7 +328,7 @@ async function invoke(call: CallFn, tracker: CursorTracker, tool: ToolDef, chat:
 		if (typeof resolved !== "string") return { ok: false, chat, error: resolved.error, inbox: carried };
 		sessionId = resolved;
 	}
-	let daemonArgs: Record<string, unknown> | Envelope = { ...args, ...(typeof sessionId === "string" ? { sessionId } : {}) };
+	let daemonArgs: Record<string, unknown> | Envelope = { ...args, ...tool.fixedArgs, ...(typeof sessionId === "string" ? { sessionId } : {}) };
 	if (tool.name === "events" && typeof sessionId === "string" && args.cursor === undefined) {
 		const tracked = tracker.get(chat, sessionId);
 		if (tracked !== undefined) daemonArgs = { ...daemonArgs, cursor: tracked };
@@ -322,9 +343,13 @@ async function invoke(call: CallFn, tracker: CursorTracker, tool: ToolDef, chat:
 	return carried.length > 0 ? { ...envelope, inbox: [...carried, ...envelope.inbox] } : envelope;
 }
 
-/** Registers the nine oh-my-claude tools on `server`; each forwards its validated args to `call`. */
-export function registerTools(server: McpServer, call: CallFn, tracker: CursorTracker = new CursorTracker()): void {
+/**
+ * Registers the oh-my-claude tools on `server`; each forwards its validated args to `call`. Extra tools named in
+ * `disabled` are skipped; default tools and unknown names are ignored.
+ */
+export function registerTools(server: McpServer, call: CallFn, tracker: CursorTracker = new CursorTracker(), disabled: readonly string[] = []): void {
 	for (const tool of tools) {
+		if (disabled.includes(tool.name) && EXTRA_TOOLS.includes(tool.name)) continue;
 		server.registerTool(
 			tool.name,
 			{ title: tool.title, description: tool.description, inputSchema: tool.shape, annotations: tool.annotations },
@@ -342,3 +367,7 @@ export function registerTools(server: McpServer, call: CallFn, tracker: CursorTr
 }
 
 export const TOOL_NAMES = tools.map(tool => tool.name);
+
+/** Tools a client may use without per-tool configuration; every other tool is an "extra" that `disabledTools` can hide. */
+export const DEFAULT_TOOLS: readonly string[] = ["sessions", "message", "status"];
+export const EXTRA_TOOLS: readonly string[] = TOOL_NAMES.filter(n => !DEFAULT_TOOLS.includes(n));

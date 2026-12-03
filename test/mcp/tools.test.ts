@@ -76,12 +76,12 @@ async function connect(): Promise<Client> {
 	return client;
 }
 
-test("tools/list returns the ten tools and one call round-trips through the daemon", async () => {
+test("tools/list returns the twelve tools and one call round-trips through the daemon", async () => {
 	const client = await connect();
 
 	const { tools } = await client.listTools();
 	expect(tools.map(tool => tool.name).sort()).toEqual(
-		["agents", "answer", "control", "events", "exec", "link", "message", "rpc_raw", "sessions", "status"].sort(),
+		["agents", "answer", "close_session", "control", "events", "exec", "link", "message", "rpc_raw", "sessions", "status", "takeover"].sort(),
 	);
 
 	const result = await client.callTool({ name: "sessions", arguments: { chat: "c1", action: "rename", name: "x" } });
@@ -92,6 +92,16 @@ test("tools/list returns the ten tools and one call round-trips through the daem
 	expect(envelope.data).toEqual({ op: "sessions", args: { action: "rename", name: "x" } });
 	expect(result.structuredContent).toEqual(envelope);
 	expect(result.isError).toBeFalsy();
+
+	await client.close();
+});
+
+test("close_session reaches the daemon as sessions with action close", async () => {
+	const client = await connect();
+
+	await client.callTool({ name: "close_session", arguments: { chat: "c1", sessionId: "xyz000" } });
+	expect(received.map(frame => frame.op)).toEqual(["sessions", "sessions"]);
+	expect(received.at(-1)?.args).toEqual({ action: "close", sessionId: "xyz000" });
 
 	await client.close();
 });
@@ -108,7 +118,7 @@ test("tool results carry structuredContent and every tool has annotations", asyn
 		expect(tool.annotations?.openWorldHint).toBe(false);
 	}
 	const readOnly = tools.filter(tool => tool.annotations?.readOnlyHint).map(tool => tool.name).sort();
-	expect(readOnly).toEqual(["events", "link", "status"]);
+	expect(readOnly).toEqual(["status"]);
 
 	const result = await client.callTool({ name: "events", arguments: { chat: "c1", sessionId: "abc123" } });
 	expect(result.structuredContent).toMatchObject({ ok: true, chat: "c1" });

@@ -146,6 +146,20 @@ The wrapper is byte-transparent: keystrokes go to omp unchanged and output comes
 
 Other commands: `oh-my-claude remote enable|disable|status`, `oh-my-claude remote allow <cidr>`.
 
+## Tool approvals
+
+Default tools are `sessions`, `message` and `status`. Every other tool (`control`, `events`, `answer`, `agents`, `exec`, `link`, `rpc_raw`, `close_session`, `takeover`) changes omp state or runs commands, so approve those per tool.
+
+- **claude.ai:** Customize → Connectors → oh-my-claude. Set `sessions`, `message` and `status` to "Always allow", and every other tool to "Needs approval".
+- **Claude Code:** in `~/.claude/settings.json`, allow the default tools of the `omp` server (the name from `claude mcp add omp`). Other tools then prompt:
+
+  ```json
+  { "permissions": { "allow": ["mcp__omp__sessions", "mcp__omp__message", "mcp__omp__status"] } }
+  ```
+
+- **Backstop:** `"disabledTools": ["exec", "rpc_raw"]` in `~/.omp/run/oh-my-claude/remote.json` hides those tools from remote clients (funnel and tailnet), applied per request. Only extra tools can be disabled. The local stdio server is not affected.
+- Tool annotations are hints only; the clients decide what to ask.
+
 ## Maintainer
 
 ### Installing your own build

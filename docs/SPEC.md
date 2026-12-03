@@ -59,7 +59,7 @@ The product is a three-way conversation: Af ↔ Claude (in Claude), Af ↔ omp (
 - (clarified 2026-12-02) `waiting` for ask/approval dialogs is detected from a `tool_execution_start` with no matching end, with the screen as fallback. Answering works where keys are reachable (spawned PTY, shim, tmux); elsewhere `waiting` says "answer in the omp window", never a silent hang. Spawned sessions are always PTY.
 - (clarified 2026-12-02) `failed` signals: (1) process death (socket closed and no reattach within the window, or the PTY/tmux child exited); (2) a terminal provider/auth/network error after omp's own retries; (3) a stuck session (no events, no transcript growth) is reported as `running` with `stale: true`, never as `failed`.
 
-### 4.3 Extra tools (behind per-tool manual approval)
+### 4.3 Extra tools (behind per-tool manual approval) [done 2026-12-03: src/mcp/tools.ts (close_session and takeover split out of sessions via fixedArgs; default tools sessions/message/status; annotations; registerTools disabled param), src/remote/config.ts + http.ts (disabledTools backstop per request), README "Tool approvals"; tests test/mcp/tools.test.ts, test/remote/http.test.ts (disabledTools), test/e2e/mcp-http.e2e.test.ts tool list]
 control (abort, model, thinking, mode, compact, slash commands, screen, settings), answer, agents, exec, link, rpc_raw, takeover, close.
 - Each is marked destructive/non-read-only, so the client defaults to asking.
 - (clarified 2026-12-02) Tool annotations are hints only; whether clients ask by default is unverified. The real controls are Af's per-tool client settings (documented exactly in the README) and the server-side backstop.

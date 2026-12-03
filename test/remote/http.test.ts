@@ -120,6 +120,25 @@ test("tailnet: correct user and bearer is served", async () => {
 	expect(res.status).toBe(200);
 });
 
+test("disabledTools hides extra tools from /mcp and leaves default tools", async () => {
+	const saved = tailnetCfg;
+	tailnetCfg = { ...saved, disabledTools: ["exec", "message"] };
+	try {
+		const transport = new StreamableHTTPClientTransport(new URL("http://localhost/mcp"), {
+			requestInit: { headers: { "x-omc-via": "tailnet", "x-omc-tailnet-user": "alice@example.com", authorization: `Bearer ${TAILNET_TOKEN}` } },
+			fetch: (input, init) => unixFetch(String(input), init),
+		});
+		const client = new Client({ name: "test", version: "0.0.0" });
+		await client.connect(transport);
+		const names = (await client.listTools()).tools.map(tool => tool.name);
+		expect(names).not.toContain("exec");
+		expect(names).toContain("message");
+		await client.close();
+	} finally {
+		tailnetCfg = saved;
+	}
+});
+
 test("tailnet: wrong user is rejected even with a valid bearer", async () => {
 	const res = await unixFetch(`http://localhost/mcp`, {
 		method: "POST",

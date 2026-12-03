@@ -64,9 +64,9 @@ export function scopedCall(call: CallFn, granted: readonly Scope[]): CallFn {
 }
 
 /** Serves one stateless MCP request. A fresh server per request keeps no per-client state between calls. */
-async function serveMcp(req: Request, call: CallFn): Promise<Response> {
+async function serveMcp(req: Request, call: CallFn, disabled: readonly string[]): Promise<Response> {
 	const server = new McpServer({ name: "oh-my-claude", version: "0.1.0" });
-	registerTools(server, call, new CursorTracker());
+	registerTools(server, call, new CursorTracker(), disabled);
 	const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
 	await server.connect(transport);
 	return transport.handleRequest(req);
@@ -93,7 +93,7 @@ async function tailnetRequest(req: Request, deps: HttpDeps): Promise<Response> {
 		deps.audit({ kind: "tailnet_denied", user, tags });
 		return json({ error: "unauthorized" }, 401);
 	}
-	return serveMcp(req, scopedCall(deps.call, SCOPES));
+	return serveMcp(req, scopedCall(deps.call, SCOPES), cfg.disabledTools);
 }
 
 /** Funnel path: IP allowlist, then OAuth endpoints or bearer-authenticated /mcp. */
@@ -144,7 +144,7 @@ async function funnelRequest(req: Request, deps: HttpDeps, ip: string): Promise<
 		case "/mcp": {
 			const verified = verifyAccess(deps.store, bearerOf(req), resourceUrl(base), now);
 			if (!verified) return unauthorized(base);
-			return serveMcp(req, scopedCall(deps.call, verified.scopes));
+			return serveMcp(req, scopedCall(deps.call, verified.scopes), cfg.disabledTools);
 		}
 		default:
 			return json({ error: "not_found" }, 404);

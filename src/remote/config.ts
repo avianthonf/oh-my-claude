@@ -11,6 +11,8 @@ export interface RemoteConfig {
 	tailnetBearerHash?: string;
 	tailnetUsers: string[];
 	tailnetTags: string[];
+	/** Extra tool names hidden from remote MCP clients; default tools ignore this. Read per request. */
+	disabledTools: string[];
 }
 
 export const DEFAULT_ALLOW = ["160.79.104.0/21"];
@@ -23,6 +25,7 @@ export function defaultRemote(): RemoteConfig {
 		allowMode: "enforce",
 		tailnetUsers: [],
 		tailnetTags: [],
+		disabledTools: [],
 	};
 }
 
