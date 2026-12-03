@@ -63,7 +63,7 @@ describe.skipIf(!process.env.OMC_E2E)("plugin update", () => {
 
 		const cwd = tempDir("omc-cwd-");
 		const sid = data<{ sessionId: string }>(
-			await client.call("chatA", "sessions", { action: "open", cwd, plan: false }),
+			await client.call("chatA", "sessions", { action: "open", cwd }),
 		).sessionId;
 		data(
 			await client.call("chatA", "send", {

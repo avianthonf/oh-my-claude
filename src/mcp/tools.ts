@@ -44,7 +44,7 @@ const tools: ToolDef[] = [
 		description: [
 			"Find and manage omp sessions. Start here.",
 			"- list {limit?, cursor?}: live sessions plus the 10 most recent stored ones. Pass nextCursor back as cursor for older stored sessions; limit (1-100) sets the page size. Call it first in a conversation.",
-			"- open {cwd, resume?, model?, plan=true}: start a new omp in any folder. It starts in plan mode unless plan=false.",
+			"- open {cwd, resume?, model?, plan?}: start a new omp in any folder. Its mode follows the user's omp config; plan=true/false forces plan mode on/off.",
 			"- attach/detach: join or leave a session. Any session-scoped call attaches implicitly.",
 			"- rename.",
 			"If attachedChats lists another chat, someone else is also driving this session. Coordinate with the user before acting.",

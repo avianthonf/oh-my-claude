@@ -33,7 +33,7 @@ async function busy(client: DaemonClient, sid: string): Promise<boolean | null |
 }
 
 async function openSpawned(client: DaemonClient, cwd: string): Promise<string> {
-	return data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd, plan: false })).sessionId;
+	return data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd })).sessionId;
 }
 
 describe.skipIf(!process.env.OMC_E2E)("A3: abort, model switch, subagents, takeover", () => {
@@ -123,10 +123,9 @@ describe.skipIf(!process.env.OMC_E2E)("A3: abort, model switch, subagents, takeo
 			"live session",
 		);
 		// A turn-less omp session has no file to restore from: takeover refuses and leaves the window running.
-		const early = await client.call("chatA", "sessions", { action: "takeover", sessionId: live.sessionId, plan: false });
+		const early = await client.call("chatA", "sessions", { action: "takeover", sessionId: live.sessionId });
 		expect(early.ok).toBe(false);
 		expect(String(early.error)).toContain("no saved turns");
-		// plan:false on that first call: a live session's first attach enters plan mode, where a one-word prompt ends in an Ask.
 		data(await client.call("chatA", "send", { sessionId: live.sessionId, text: "Reply with the single word ok." }));
 		await until(
 			async () => {

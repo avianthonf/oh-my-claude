@@ -27,6 +27,17 @@ describe.skipIf(!process.env.OMC_E2E)("plan flow on a daemon-spawned session", (
 		expect(await planActive(true)).toBe(true);
 	}, 300_000);
 
+	test("open without a plan flag leaves the mode omp's config chose", async () => {
+		const { home, client } = await setupHome();
+		cleanups.push(() => teardown(home));
+		const config = readIfExists(join(process.env.HOME ?? "", ".omp/agent/config.yml")) ?? "";
+		const configured = /^\s*defaultOnStartup:\s*true\b/m.test(config.split(/^plan:/m)[1]?.split(/^\S/m)[0] ?? "");
+		const sid = data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd: tempDir("omc-cwd-") })).sessionId;
+		const modes = data<unknown>(await client.call("chatA", "rpc_raw", { sessionId: sid, frame: { type: "x_mode_get" } }));
+		await client.call("chatA", "sessions", { action: "close", sessionId: sid });
+		expect(JSON.stringify(modes).includes('"plan":{"status":"active"')).toBe(configured);
+	}, 300_000);
+
 	test("refine with feedback, then execute, produces both files", async () => {
 		const { home, client } = await setupHome();
 		cleanups.push(() => teardown(home));

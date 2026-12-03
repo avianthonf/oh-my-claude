@@ -376,7 +376,7 @@ describe("session continuation", () => {
 		mkdirSync(layout.root, { recursive: true });
 		const daemon = new Daemon(layout, 60_000);
 		daemon.attachExt(hello("A", "/"), { send() {} });
-		await daemon.handle({ t: "call", id: "a", chat: "chatA", op: "sessions", args: { action: "attach", sessionId: "A", plan: false } });
+		await daemon.handle({ t: "call", id: "a", chat: "chatA", op: "sessions", args: { action: "attach", sessionId: "A" } });
 		daemon.onExtFrame("A", { t: "evt", seq: 1, ev: { type: "busy", busy: true } });
 		const before = await daemon.handle({ t: "call", id: "s0", chat: "chatA", op: "status", args: { sessionId: "A" } });
 		const runId = (before.data as { runId: number }).runId;
@@ -401,13 +401,28 @@ describe("session continuation", () => {
 		const daemon = new Daemon(layout, 60_000);
 		const first = { send() {} };
 		daemon.attachExt({ ...hello("A", "/"), pid: 333 }, first);
-		await daemon.handle({ t: "call", id: "a", chat: "chatA", op: "sessions", args: { action: "attach", sessionId: "A", plan: false } });
+		await daemon.handle({ t: "call", id: "a", chat: "chatA", op: "sessions", args: { action: "attach", sessionId: "A" } });
 		daemon.detachExt("A", first);
 
 		expect(daemon.attachExt({ ...hello("B", "/"), pid: 333 }, { send() {} })).toEqual(["chatA"]);
 		const res = await daemon.handle({ t: "call", id: "s", chat: "chatA", op: "status", args: { sessionId: "A" } });
 		expect(res.data).toMatchObject({ sessionId: "B", continuedIn: "B" });
 		expect(readFileSync(layout.audit, "utf8")).toContain('"rebound":true');
+		await daemon.shutdown();
+	});
+});
+
+describe("mode on attach", () => {
+	test("a live session's first chat attach never changes its mode", async () => {
+		const root = newRoot();
+		const layout = paths(root);
+		mkdirSync(layout.root, { recursive: true });
+		const daemon = new Daemon(layout, 60_000);
+		const sent: string[] = [];
+		daemon.attachExt(hello("A", "/"), { send: (f: unknown) => void sent.push(JSON.stringify(f)) });
+		await daemon.handle({ t: "call", id: "a", chat: "chatA", op: "sessions", args: { action: "attach", sessionId: "A" } });
+		await daemon.handle({ t: "call", id: "b", chat: "chatB", op: "sessions", args: { action: "attach", sessionId: "A" } });
+		expect(sent.some((f) => f.includes("x_mode_set"))).toBe(false);
 		await daemon.shutdown();
 	});
 });

@@ -15,6 +15,7 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 - Remote access: embedded Tailscale (tsnet) with Funnel and a stable URL, OAuth (PKCE, one-time pairing code, sliding refresh), and an IP allowlist using the real Funnel client address. Claude Code on the same machine uses the local socket; from another machine, the tailnet plus a bearer token.
 - Session logs: the omp session JSONL is the source of truth.
 - Root-level control, through the capability ladder native > wrapper/tmux > PTY > assisted.
+- Plan mode: earlier builds started sessions in plan mode by default (`sessions open` plan=true unless plan:false) and entered plan mode on a live session's first chat attach (superseded by Af 2026-12-03: bridge never forces plan mode; omp config decides). `open` without a plan flag and every attach leave the mode alone; plan:true/false on `open` are explicit opt-ins; restores keep omp's choice. Plan review as a conversation turn (§4.1) is unchanged.
 
 ## 2. Pending items (do in this order, clean commits) 
 1. [todo] Push README (needs Af's yes).

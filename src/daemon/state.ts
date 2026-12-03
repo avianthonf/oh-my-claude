@@ -487,7 +487,7 @@ export class Daemon {
 		try {
 			const pre = sessionScoped ? this.#live.get(this.#resolve(sid)) : undefined;
 			const leaving = call.op === "sessions" && (call.args.action === "close" || call.args.action === "detach");
-			if (pre && !leaving) this.#attachChat(pre, call.chat, call.args.plan);
+			if (pre && !leaving) this.#attachChat(pre, call.chat);
 			data = await this.#op(call);
 		} catch (e) {
 			ok = false;
@@ -513,15 +513,11 @@ export class Daemon {
 		return env;
 	}
 
-	/** Implicit attach: any session-scoped call attaches its chat. The first chat of a live session gets plan mode. */
-	#attachChat(l: Live, chat: string, plan: unknown): void {
+	/** Implicit attach: any session-scoped call attaches its chat. Attaching never changes the session's mode. */
+	#attachChat(l: Live, chat: string): void {
 		if (l.attached.has(chat)) return;
-		const first = l.attached.size === 0;
 		l.attached.add(chat);
 		this.#notifyChanged(l);
-		if (first && l.ext && !l.pty && plan !== false) {
-			this.#call(l, { type: "x_mode_set", mode: "plan", action: "enter" }).catch(() => {});
-		}
 	}
 
 	#op(call: ClientCall): Promise<unknown> {
@@ -619,7 +615,7 @@ export class Daemon {
 			...(typeof a.resume === "string" ? ["--resume", a.resume] : []),
 			...(model ? ["--model", model] : []),
 		];
-		const sessionId = await this.#spawn(args, String(a.cwd), a.plan !== false);
+		const sessionId = await this.#spawn(args, String(a.cwd), typeof a.plan === "boolean" ? a.plan : undefined);
 		const l = this.#live.get(sessionId);
 		if (!l) return { sessionId };
 		l.attached.add(chat);
@@ -672,8 +668,8 @@ export class Daemon {
 	}
 
 	/**
-	 * Starts omp on a PTY and waits for its extension. `plan` true/false sets plan mode explicitly before returning,
-	 * since omp's own `plan.defaultOnStartup` may start it in either mode; undefined leaves omp's choice (restores).
+	 * Starts omp on a PTY and waits for its extension. `plan` true/false sets plan mode explicitly before returning;
+	 * undefined leaves omp's own choice (its `plan.defaultOnStartup`).
 	 */
 	async #spawn(args: string[], cwd: string, plan: boolean | undefined): Promise<string> {
 		if (this.#draining) throw new Error("daemon updating to new oh-my-claude code, retry in a moment");

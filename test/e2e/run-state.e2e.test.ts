@@ -18,7 +18,7 @@ describe.skipIf(!process.env.OMC_E2E)("§4.2 run state", () => {
 		const { home, client } = await setupHome();
 		cleanups.push(() => teardown(home));
 		const cwd = tempDir("omc-run-");
-		const sid = data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd, plan: false })).sessionId;
+		const sid = data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd })).sessionId;
 		const sessionFile = data<{ sessions: SessionInfo[] }>(await client.call("chatA", "sessions", { action: "list" })).sessions.find(
 			(s) => s.sessionId === sid,
 		)?.sessionFile;

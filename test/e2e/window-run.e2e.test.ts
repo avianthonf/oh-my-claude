@@ -78,7 +78,7 @@ describe.skipIf(!process.env.OMC_E2E)("window-typed turns and daemon restart", (
 
 		const sid = await startLive(client, tmuxName, home, cwd);
 		const first = data<{ runId: number }>(
-			await client.call("chatA", "send", { sessionId: sid, plan: false, mode: "prompt", text: "Reply with exactly: CLAUDE-RUN" }),
+			await client.call("chatA", "send", { sessionId: sid, mode: "prompt", text: "Reply with exactly: CLAUDE-RUN" }),
 		);
 		expect(first.runId).toBe(1);
 		await poll(
@@ -116,7 +116,6 @@ describe.skipIf(!process.env.OMC_E2E)("window-typed turns and daemon restart", (
 		const pending = client
 			.call("chatA", "send", {
 				sessionId: sid,
-				plan: false, // the first attach of a live session enters plan mode otherwise
 				mode: "prompt",
 				text: "Run the bash command `sleep 20` then reply with exactly RESTART-OK",
 			})
