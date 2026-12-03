@@ -71,7 +71,7 @@ describe.skipIf(!process.env.OMC_E2E)("MCP client over the real HTTP /mcp", () =
 
 		const cwd = tempDir("omc-cwd-");
 
-		const sid = ok<{ sessionId: string }>(await mcp.call("sessions", { action: "open", cwd })).sessionId;
+		const sid = ok<{ sessionId: string }>(await mcp.call("sessions", { action: "open", cwd, plan: true })).sessionId;
 		// message blocks until the run leaves running (here: the plan review makes it waiting); watch events meanwhile.
 		const sent = mcp.call("message", { sessionId: sid, text: "Plan how to create hello.txt containing hi. Keep the plan short.", mode: "prompt" });
 
