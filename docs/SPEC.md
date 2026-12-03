@@ -5,6 +5,7 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 ## 0. Working rules (apply to every change)
 - Never reduce scope silently. If something is impossible or needs a tradeoff, say so plainly and ask first.
 - Deletions, pushes to the public repo, credential and config changes, and anything else irreversible or public need Af's explicit yes for that specific action. Deletions must list exactly what will be deleted first. (Lesson from 2026-12-02: a "/tmp sessions" cleanup deleted real sessions.)
+- No service, launch-agent or login-item registration, ever (omp services included). The daemon lives only while an omp session with the extension, a CLI connection or an in-flight request holds it (§1); it is spawned detached (own session) by the extension, so it survives the spawning shell without any registration. (Lesson from 2026-12-03.)
 - Clean, small commits, with tests for every fix.
 - Specs given by Af are recorded here immediately, so he never has to repeat himself.
 
