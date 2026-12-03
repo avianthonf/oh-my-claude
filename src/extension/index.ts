@@ -297,6 +297,17 @@ export default function ohMyClaudeExtension(pi: OmpPi): void {
 		}
 	});
 
+	// omp 19.3 keeps the extension loaded across /new, resume, plan execute (fresh context) and fork, and fires
+	// session_switch / session_branch for them instead of session_start: re-announce the new session id.
+	for (const event of ["session_switch", "session_branch"]) {
+		pi.on(event, (_event, sessionCtx) => {
+			if (subagent || !link) return;
+			ctx = sessionCtx;
+			const h = hello();
+			if (h) send({ t: "session_changed", sessionId: h.sessionId, sessionFile: h.sessionFile, cwd: h.cwd });
+		});
+	}
+
 	pi.on("session_shutdown", () => {
 		if (subagent) return;
 		link?.close();

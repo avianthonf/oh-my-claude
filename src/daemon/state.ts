@@ -485,7 +485,7 @@ export class Daemon {
 		const sessionScoped = typeof sid === "string" && sid !== "*";
 		this.#inflight++;
 		try {
-			const pre = sessionScoped ? this.#live.get(sid) : undefined;
+			const pre = sessionScoped ? this.#live.get(this.#resolve(sid)) : undefined;
 			const leaving = call.op === "sessions" && (call.args.action === "close" || call.args.action === "detach");
 			if (pre && !leaving) this.#attachChat(pre, call.chat, call.args.plan);
 			data = await this.#op(call);
@@ -499,14 +499,14 @@ export class Daemon {
 		}
 		audit(this.layout.audit, { chat: call.chat, op: call.op, sessionId: call.args.sessionId, ok, error, ...call.origin });
 		if (ok && sessionScoped && isExtraAction(call.op, call.args)) {
-			const l = this.#live.get(sid);
+			const l = this.#live.get(this.#resolve(sid));
 			if (l) this.#log(l, `Claude (chat ${call.chat}) ran: ${call.op} ${shortArgs(call.args)}`);
 		}
 		const env: Envelope = { ok, chat: call.chat, inbox: this.chats.drain(call.chat) };
 		if (ok) env.data = data;
 		else env.error = error;
 		if (sessionScoped) {
-			const l = this.#live.get(sid);
+			const l = this.#live.get(this.#resolve(sid));
 			env.capabilities = this.#caps(l);
 			if (l) env.attachedChats = [...l.attached];
 		}
@@ -1047,8 +1047,9 @@ export class Daemon {
 	}
 
 	/** The run view of a live session, or of one that ended (kept so `status` can report `failed`). */
-	#runView(sessionId: unknown): RunView & { sessionId: string } {
-		if (typeof sessionId !== "string") throw new Error("sessionId required");
+	#runView(asked: unknown): RunView & { sessionId: string } {
+		if (typeof asked !== "string") throw new Error("sessionId required");
+		const sessionId = this.#resolve(asked);
 		const l = this.#live.get(sessionId);
 		// Fold the clock in first, so the audited state never lags what status reports.
 		if (l) this.#signal(l, { t: "tick" });
@@ -1063,18 +1064,17 @@ export class Daemon {
 	 * superseded note instead. `wait_ms` long-polls until the state is no longer `running`.
 	 */
 	async #status(a: Record<string, unknown>): Promise<unknown> {
-		const asked = a.sessionId;
-		if (typeof asked === "string") a = { ...a, sessionId: this.#resolve(asked) };
-		const cont = this.#continuedNote(asked, String(a.sessionId));
 		const wait = Math.min(typeof a.wait_ms === "number" ? a.wait_ms : 0, MAX_WAIT_MS);
 		const want = typeof a.runId === "number" ? a.runId : undefined;
 		const end = Date.now() + wait;
 		for (;;) {
+			// Resolve on every poll: the session may continue under a new id while we wait.
 			const v = this.#runView(a.sessionId);
+			const cont = this.#continuedNote(a.sessionId, v.sessionId);
 			const mismatch = want !== undefined && want !== v.runId;
 			if (mismatch || v.state !== "running" || Date.now() >= end) {
 				if (!mismatch) {
-					const l = this.#live.get(String(a.sessionId));
+					const l = this.#live.get(v.sessionId);
 					const last = want === undefined && v.reply === undefined ? (l?.lastCompleted ?? (l?.sessionFile ? lastTurnFromTranscript(l.sessionFile) : undefined)) : undefined;
 					return last ? { ...v, lastCompleted: last, ...cont } : { ...v, ...cont };
 				}

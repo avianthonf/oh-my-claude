@@ -370,20 +370,24 @@ describe("session continuation", () => {
 		daemon.onExtFrame(sid, { t: "evt", seq: 3, ev: { type: "busy", busy: false } });
 	};
 
-	test("session_changed to a new id keeps the run; the old id answers with continuedIn", async () => {
+	test("a session continuing under a new id mid long-poll keeps the run; the old id answers with continuedIn", async () => {
 		const root = newRoot();
 		const layout = paths(root);
 		mkdirSync(layout.root, { recursive: true });
 		const daemon = new Daemon(layout, 60_000);
 		daemon.attachExt(hello("A", "/"), { send() {} });
 		await daemon.handle({ t: "call", id: "a", chat: "chatA", op: "sessions", args: { action: "attach", sessionId: "A", plan: false } });
-		finish(daemon, "A", "the plan is done");
+		daemon.onExtFrame("A", { t: "evt", seq: 1, ev: { type: "busy", busy: true } });
 		const before = await daemon.handle({ t: "call", id: "s0", chat: "chatA", op: "status", args: { sessionId: "A" } });
 		const runId = (before.data as { runId: number }).runId;
 
+		// The status long-poll is in flight on the old id when the session continues (plan execute does this):
+		// its first poll runs synchronously inside handle(), before the continuation below.
+		const pending = daemon.handle({ t: "call", id: "s1", chat: "chatA", op: "status", args: { sessionId: "A", runId, wait_ms: 10_000 } });
 		// The extension's frames keep arriving keyed by the id it said hello with.
 		daemon.onExtFrame("A", { t: "session_changed", sessionId: "B", cwd: "/" });
-		const res = await daemon.handle({ t: "call", id: "s1", chat: "chatA", op: "status", args: { sessionId: "A", runId, wait_ms: 5000 } });
+		finish(daemon, "A", "the plan is done");
+		const res = await pending;
 		expect(res.data).toMatchObject({ sessionId: "B", runId, state: "completed", reply: "the plan is done", continuedIn: "B" });
 		expect(readFileSync(layout.audit, "utf8")).toContain('"op":"session_continued","from":"A","to":"B"');
 		expect(res.inbox.map((i) => i.text)).toContain("session A continued in B");
