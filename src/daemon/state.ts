@@ -13,7 +13,7 @@ import { parseModelRef, resolveOmp } from "./omp.ts";
 import { PtyChild } from "./pty.ts";
 import type { RemoteAdmin } from "../remote/index.ts";
 import { applySettings, type SettingsRequest } from "./settings.ts";
-import { EventRing, pageEvents } from "./ring.ts";
+import { capValue, EVENTS_BUDGET_BYTES, EventRing, pageEvents } from "./ring.ts";
 import { scanStored, storedPage } from "./stored.ts";
 import { listSubagents, readSubagent, scanSubagents, type ScanMemo } from "./subagents.ts";
 import { lastTurnFromTranscript } from "./transcript.ts";
@@ -859,10 +859,12 @@ export class Daemon {
 		const wait = Math.min(typeof a.wait_ms === "number" ? a.wait_ms : 0, MAX_WAIT_MS);
 		if (l.ring.latest <= cursor && wait > 0) await l.ring.waitAfter(cursor, wait);
 		const full = a.detail === "full";
-		const page = pageEvents(l.ring.since(cursor), full);
+		const pendingUi = capValue(l.pendingUi, 2048, 20).value as PendingUi[];
+		const envelopeBytes = Buffer.byteLength(JSON.stringify({ sessionId: l.sessionId, cursor: 0, events: [], more: false, pendingUi }));
+		const page = pageEvents(l.ring.since(cursor), full, EVENTS_BUDGET_BYTES - envelopeBytes - 2048);
 		const next = page.cursor ?? cursor;
 		this.chats.setCursor(chat, l.sessionId, next);
-		return { sessionId: l.sessionId, cursor: next, events: page.events, more: page.more, pendingUi: l.pendingUi };
+		return { sessionId: l.sessionId, cursor: next, events: page.events, more: page.more, pendingUi };
 	}
 
 	/**

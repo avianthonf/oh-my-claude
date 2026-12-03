@@ -128,24 +128,59 @@ export const EVENTS_BUDGET_BYTES = 100_000;
 /** Longest string kept verbatim in a `detail=full` event. */
 export const FIELD_CAP_BYTES = 8_192;
 
+/**
+ * Deep-copies `v`, cutting strings over `fieldCap` chars and arrays over `arrayCap` items (the cut is noted
+ * inline). `cut` tells whether anything was shortened.
+ */
+export function capValue(v: unknown, fieldCap: number, arrayCap: number): { value: unknown; cut: boolean } {
+	let cut = false;
+	const walk = (x: unknown): unknown => {
+		if (typeof x === "string") {
+			if (x.length <= fieldCap) return x;
+			cut = true;
+			return `${x.slice(0, fieldCap)}…[truncated ${x.length - fieldCap} chars]`;
+		}
+		if (Array.isArray(x)) {
+			if (x.length <= arrayCap) return x.map(walk);
+			cut = true;
+			return [...x.slice(0, arrayCap).map(walk), `…[${x.length - arrayCap} more items]`];
+		}
+		if (x !== null && typeof x === "object") {
+			return Object.fromEntries(Object.entries(x as Obj).map(([k, y]) => [k, walk(y)]));
+		}
+		return x;
+	};
+	const value = walk(v);
+	return { value, cut };
+}
+
 /** Deep-copies `ev`, cutting every string over FIELD_CAP_BYTES and flagging the event `truncated`. */
 export function capEvent(ev: SessionEvent): SessionEvent {
-	let truncated = false;
-	const walk = (v: unknown): unknown => {
-		if (typeof v === "string") {
-			if (v.length <= FIELD_CAP_BYTES) return v;
-			truncated = true;
-			return `${v.slice(0, FIELD_CAP_BYTES)}…[truncated ${v.length - FIELD_CAP_BYTES} chars]`;
-		}
-		if (Array.isArray(v)) return v.map(walk);
-		if (v !== null && typeof v === "object") {
-			return Object.fromEntries(Object.entries(v as Obj).map(([k, x]) => [k, walk(x)]));
-		}
-		return v;
-	};
-	const out = walk(ev) as Obj;
-	if (truncated) out.truncated = true;
+	const { value, cut } = capValue(ev, FIELD_CAP_BYTES, Infinity);
+	const out = value as Obj;
+	if (cut) out.truncated = true;
 	return out as SessionEvent;
+}
+
+const FIT_LEVELS: [number, number][] = [
+	[FIELD_CAP_BYTES, Infinity],
+	[2048, 200],
+	[512, 50],
+	[128, 10],
+];
+
+/**
+ * Shrinks `ev` step by step until its JSON fits in `budget` bytes; an event that never fits is replaced by its
+ * summary. Every shrink beyond the plain field cap is flagged `truncated`.
+ */
+export function fitEvent(ev: SessionEvent, budget: number): SessionEvent {
+	for (const [i, [fieldCap, arrayCap]] of FIT_LEVELS.entries()) {
+		const { value, cut } = capValue(ev, fieldCap, arrayCap);
+		const out = value as Obj;
+		if (cut || i > 0) out.truncated = true;
+		if (Buffer.byteLength(JSON.stringify(out)) <= budget) return out as SessionEvent;
+	}
+	return { ...(summarize(ev) ?? { type: ev.type }), truncated: true, note: "event too large; shown as summary" } as SessionEvent;
 }
 
 /**
@@ -161,7 +196,7 @@ export function pageEvents(
 	let cursor: number | undefined;
 	let bytes = 0;
 	for (const e of stored) {
-		const ev = full ? capEvent(e.ev) : summarize(e.ev);
+		const ev = full ? fitEvent(e.ev, budget - 100) : summarize(e.ev);
 		if (!ev) {
 			cursor = e.seq;
 			continue;
