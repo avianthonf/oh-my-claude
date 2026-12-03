@@ -5,7 +5,7 @@ import { childEnv } from "../../src/daemon/exec.ts";
 import { resolveOmp } from "../../src/daemon/omp.ts";
 import { PtyChild } from "../../src/daemon/pty.ts";
 import { paths } from "../../src/protocol.ts";
-import { cleanupTemp, mockEnv, readIfExists, setupHome, teardown, installReaper, tempDir } from "./helpers.ts";
+import { assertMockBound, cleanupTemp, data, mockEnv, readIfExists, setupHome, teardown, installReaper, tempDir } from "./helpers.ts";
 
 installReaper();
 
@@ -30,6 +30,42 @@ const auditOf = (home: string): AuditLine[] =>
 		.map((l) => JSON.parse(l) as AuditLine);
 
 describe.skipIf(!process.env.OMC_E2E)("extension binding", () => {
+	test("a second omp claiming a bound session id is rejected; the original stays bound", async () => {
+		const { home, client } = await setupHome();
+		cleanups.push(() => teardown(home));
+		const cwd = tempDir("omc-cwd-");
+
+		const sid = data<{ sessionId: string }>(await client.call("chatA", "sessions", { action: "open", cwd })).sessionId;
+		await assertMockBound(client, "chatA", sid);
+		const first = auditOf(home).find((a) => a.op === "ext_hello" && a.sessionId === sid);
+		expect(first?.pid).toBeGreaterThan(0);
+
+		// omp persists a session only after its first message; --resume needs it on disk.
+		data(await client.call("chatA", "send", { sessionId: sid, text: "Reply with the single word ok." }));
+		const stored = Date.now() + 120_000;
+		while (Date.now() < stored && !(readIfExists(String(first?.sessionFile ?? "")) ?? "").includes('"role":"assistant"')) await Bun.sleep(500);
+
+		// A second, independent omp resuming the same session id, connected to the same daemon.
+		const omp = resolveOmp();
+		if (!omp) throw new Error("omp not on PATH");
+		const intruder = new PtyChild([omp, "-e", EXTENSION, "--resume", sid], { cwd, env: { ...childEnv(), ...mockEnv(), OMC_HOME: home } });
+		cleanups.push(() => intruder.stop());
+
+		const deadline = Date.now() + 60_000;
+		while (Date.now() < deadline && !auditOf(home).some((a) => a.pid === intruder.pid && /^ext_/.test(a.op ?? ""))) {
+			// Polling the audit file: the rejection has no client-visible event to await.
+			await Bun.sleep(250);
+		}
+		const lines = auditOf(home);
+		expect(lines.some((a) => a.op === "ext_rejected" && a.pid === intruder.pid)).toBe(true);
+		expect(lines.some((a) => a.op === "ext_hello" && a.pid === intruder.pid)).toBe(false);
+
+		const env = await client.call("chatA", "sessions", { action: "list" });
+		expect(JSON.stringify(env.data)).toContain(`"pid":${first?.pid}`);
+		const ev = await client.call("chatA", "events", { sessionId: sid, cursor: 0 });
+		expect(ev.capabilities?.planReview).toBe("native");
+	}, 180_000);
+
 	test("two copies of the extension in one omp process connect once", async () => {
 		const { home } = await setupHome();
 		cleanups.push(() => teardown(home));

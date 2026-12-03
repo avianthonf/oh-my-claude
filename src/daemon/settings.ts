@@ -1,14 +1,14 @@
 import { existsSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isMap, isNode, parseDocument, type Document } from "yaml";
 import type { SettingsResult } from "../protocol.ts";
+import { OMP_AGENT_DIR } from "./omp.ts";
 
 /**
  * omp 19.3.0 has no settings get/set route for an external caller: `/settings` is a TUI screen. Settings are
  * therefore read and written in omp's global config file. Changes reach omp processes started afterwards only.
  */
-export const OMP_CONFIG_PATH = join(homedir(), ".omp", "agent", "config.yml");
+export const OMP_CONFIG_PATH = join(OMP_AGENT_DIR, "config.yml");
 
 export interface SettingsRequest {
 	get?: string[];

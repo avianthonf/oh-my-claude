@@ -1,8 +1,12 @@
 import { accessSync, closeSync, constants, openSync, readSync, statSync } from "node:fs";
-import { delimiter, resolve } from "node:path";
+import { homedir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
 import { MARKER } from "../wrap/shim.ts";
 
 const HEAD_BYTES = 512;
+
+/** omp's default-profile agent dir: `PI_CODING_AGENT_DIR` when set (omp honours it), else ~/.omp/agent. */
+export const OMP_AGENT_DIR = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent");
 
 /**
  * The real omp binary: the first executable `omp` on PATH that is not an oh-my-claude shim. Shims are small

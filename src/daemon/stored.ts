@@ -1,6 +1,6 @@
 import { readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { OMP_AGENT_DIR } from "./omp.ts";
 
 export interface StoredSession {
 	sessionId: string;
@@ -11,8 +11,8 @@ export interface StoredSession {
 
 const HEADER_BYTES = 16 * 1024;
 
-/** Newest `limit` omp session files under ~/.omp/agent/sessions/<encoded-cwd>/. */
-export async function scanStored(limit = 50, root = join(homedir(), ".omp", "agent", "sessions")): Promise<StoredSession[]> {
+/** Newest `limit` omp session files under <agent dir>/sessions/<encoded-cwd>/. */
+export async function scanStored(limit = 50, root = join(OMP_AGENT_DIR, "sessions")): Promise<StoredSession[]> {
 	const files: { file: string; mtimeMs: number }[] = [];
 	let dirs: string[];
 	try {
