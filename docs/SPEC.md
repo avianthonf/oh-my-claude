@@ -7,6 +7,7 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 - Deletions, pushes to the public repo, credential and config changes, and anything else irreversible or public need Af's explicit yes for that specific action. Deletions must list exactly what will be deleted first. (Lesson from 2026-12-02: a "/tmp sessions" cleanup deleted real sessions.)
 - No service, launch-agent or login-item registration, ever (omp services included). The daemon lives only while an omp session with the extension, a CLI connection or an in-flight request holds it (§1); it is spawned detached (own session) by the extension, so it survives the spawning shell without any registration. (Lesson from 2026-12-03.)
 - Tests never make model calls (Af 2026-12-03). E2Es may start a real omp but never prompt it. The prompting E2Es were deleted then (attach, continuation, mcp-http, reconnect, run-state, update, visibility, window-run; a3 abort/subagents/takeover; binding second-omp; plan refine/execute); the "verified by" notes in §2–§4 that name them record what was verified at the time.
+- E2Es use the local scripted mock provider; real model calls are never made. (Af/Claude 2026-12-03)
 - Clean, small commits, with tests for every fix.
 - Specs given by Af are recorded here immediately, so he never has to repeat himself.
 

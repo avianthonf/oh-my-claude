@@ -1,4 +1,5 @@
 import { afterAll, expect } from "bun:test";
+import { startMock } from "./mock-model.ts";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -37,6 +38,8 @@ export async function startDaemon(home: string): Promise<DaemonClient> {
 
 /** Fresh OMC_HOME with a daemon started on it; returns a client bound to it. Removed by the file's reaper. */
 export async function setupHome(): Promise<{ home: string; client: DaemonClient }> {
+	// The mock provider's agent dir (PI_CODING_AGENT_DIR) is set in this process, so the daemon's omp children inherit it.
+	startMock();
 	const home = mkdtempSync(join(tmpdir(), "omc-e2e-"));
 	trackHome(home);
 	return { home, client: await startDaemon(home) };
