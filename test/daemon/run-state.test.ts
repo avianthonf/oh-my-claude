@@ -77,6 +77,7 @@ describe("run state", () => {
 		let f = run(
 			[0, { t: "message", mode: "prompt" }],
 			[10, { t: "busy", busy: true }],
+			[15, { t: "subagents", subagents: [sub("a1", { exited: true, terminal: true })] }],
 			[20, { t: "agent_end", text: "first" }],
 			[20, { t: "busy", busy: false }],
 		);

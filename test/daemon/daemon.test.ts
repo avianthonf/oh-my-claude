@@ -183,7 +183,7 @@ describe("grace shutdown", () => {
 });
 
 describe("large frames", () => {
-	test("a >1 MB event crosses the socket intact to a client", async () => {
+	test("a >1 MB event crosses the socket field-capped to a client", async () => {
 		const root = newRoot();
 		start(root);
 		const layout = paths(root);
@@ -201,7 +201,10 @@ describe("large frames", () => {
 		const frame = (await cli.next()) as ClientFrame;
 		expect(frame.envelope.ok).toBe(true);
 		const data = frame.envelope.data as EventsData;
-		expect(data.events[0]?.ev.message?.content[0]?.text === big).toBe(true);
+		const text = data.events[0]?.ev.message?.content[0]?.text ?? "";
+		expect(data.events[0]?.ev.truncated).toBe(true);
+		expect(text.startsWith("x".repeat(8192))).toBe(true);
+		expect(text).toContain("…[truncated");
 		ext.end();
 		cli.end();
 	});

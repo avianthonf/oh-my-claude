@@ -17,10 +17,8 @@ export interface EventsData {
 	pendingUi: PendingUi[];
 }
 
-/** Fresh OMC_HOME with a daemon started on it (detached, as autostart does); returns a client bound to it. */
-export async function setupHome(): Promise<{ home: string; client: DaemonClient }> {
-	const home = mkdtempSync(join(tmpdir(), "omc-e2e-"));
-	trackHome(home);
+/** Starts a detached daemon on `home` (as autostart does) and returns a client bound to it. */
+export async function startDaemon(home: string): Promise<DaemonClient> {
 	const child = spawn(process.execPath, [join(REPO, "src", "daemon", "main.ts")], {
 		detached: true,
 		stdio: "ignore",
@@ -34,7 +32,14 @@ export async function setupHome(): Promise<{ home: string; client: DaemonClient 
 		if (Date.now() >= deadline) throw new Error("daemon did not write secrets.json");
 		await Bun.sleep(100);
 	}
-	return { home, client };
+	return client;
+}
+
+/** Fresh OMC_HOME with a daemon started on it; returns a client bound to it. */
+export async function setupHome(): Promise<{ home: string; client: DaemonClient }> {
+	const home = mkdtempSync(join(tmpdir(), "omc-e2e-"));
+	trackHome(home);
+	return { home, client: await startDaemon(home) };
 }
 
 /** Unwraps an op envelope; a failed op throws with the daemon's message. */
