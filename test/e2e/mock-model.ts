@@ -122,7 +122,11 @@ export function startMock(): Mock {
 			"",
 		].join("\n"),
 	);
-	writeFileSync(join(agentDir, "config.yml"), `modelRoles:\n  default: ${MOCK_PROVIDER}/mock-1\n`);
+	// setupVersion matches Af's omp so the first-run wizard never blocks a session; enabledModels leaves only the mock selectable.
+	writeFileSync(
+		join(agentDir, "config.yml"),
+		["modelRoles:", `  default: ${MOCK_PROVIDER}/mock-1`, "setupVersion: 3", "enabledModels:", `  - ${MOCK_PROVIDER}/mock-1`, `  - ${MOCK_PROVIDER}/mock-2`, "collab:", "  autoStart: view", ""].join("\n"),
+	);
 
 	// Every omp and daemon this process starts (daemon, tmux, PTY) inherits these.
 	process.env.PI_CODING_AGENT_DIR = agentDir;

@@ -1,5 +1,5 @@
 import { afterAll, expect } from "bun:test";
-import { startMock } from "./mock-model.ts";
+import { MOCK_KEY, MOCK_KEY_ENV, startMock } from "./mock-model.ts";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -34,6 +34,16 @@ export async function startDaemon(home: string): Promise<DaemonClient> {
 		await Bun.sleep(100);
 	}
 	return client;
+}
+
+/** Env that makes an omp started by this process use the scripted mock (its own agent dir and key). */
+export function mockEnv(): Record<string, string> {
+	return { PI_CODING_AGENT_DIR: startMock().agentDir, [MOCK_KEY_ENV]: MOCK_KEY };
+}
+
+/** `env K=V …` prefix for a tmux command string, carrying the mock env plus `extra`. */
+export function tmuxEnv(extra: Record<string, string> = {}): string {
+	return ["env", ...Object.entries({ ...mockEnv(), ...extra }).map(([k, v]) => `${k}=${v}`)].join(" ");
 }
 
 /** Fresh OMC_HOME with a daemon started on it; returns a client bound to it. Removed by the file's reaper. */

@@ -5,7 +5,7 @@ import { childEnv } from "../../src/daemon/exec.ts";
 import { resolveOmp } from "../../src/daemon/omp.ts";
 import { PtyChild } from "../../src/daemon/pty.ts";
 import { paths } from "../../src/protocol.ts";
-import { cleanupTemp, readIfExists, setupHome, teardown, installReaper, tempDir } from "./helpers.ts";
+import { cleanupTemp, mockEnv, readIfExists, setupHome, teardown, installReaper, tempDir } from "./helpers.ts";
 
 installReaper();
 
@@ -43,7 +43,7 @@ describe.skipIf(!process.env.OMC_E2E)("extension binding", () => {
 		// --no-extensions keeps the user's installed plugin out, so exactly these two copies load. NODE_ENV=test skips the launcher write.
 		const child = new PtyChild([omp, "--no-extensions", "-e", EXTENSION, "-e", join(copy, "src", "extension", "index.ts")], {
 			cwd,
-			env: { ...childEnv(), OMC_HOME: home, NODE_ENV: "test" },
+			env: { ...childEnv(), ...mockEnv(), OMC_HOME: home, NODE_ENV: "test" },
 		});
 		cleanups.push(() => child.stop());
 

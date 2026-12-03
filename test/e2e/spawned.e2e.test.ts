@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DaemonClient } from "../../src/mcp/daemon-client.ts";
 import { type Envelope, type SessionInfo } from "../../src/protocol.ts";
-import { cleanupTemp, data, REPO, setupHome, teardown, installReaper, tempDir } from "./helpers.ts";
+import { cleanupTemp, data, REPO, setupHome, tmuxEnv, teardown, installReaper, tempDir } from "./helpers.ts";
 
 installReaper();
 
@@ -34,9 +34,9 @@ async function startSession(home: string, client: DaemonClient, tmuxName: string
 	writeFileSync(overlay, "collab:\n  autoStart: view\n");
 	execFileSync("tmux", [
 		"-L", tmuxName, "new-session", "-d", "-s", "live", "-x", "200", "-y", "50",
-		`cd ${cwd} && OMC_HOME=${home} omp --config=${overlay} -e ${join(REPO, "src", "extension", "index.ts")}`,
+		`cd ${cwd} && ${tmuxEnv({ OMC_HOME: home })} omp --config=${overlay} -e ${join(REPO, "src", "extension", "index.ts")}`,
 	]);
-	return poll(
+	const live = await poll(
 		async () => {
 			const list = data<{ sessions: SessionInfo[] }>(await client.call("chatA", "sessions", { action: "list" }));
 			return list.sessions.find((s) => s.kind === "live" && s.sessionFile);
@@ -44,6 +44,13 @@ async function startSession(home: string, client: DaemonClient, tmuxName: string
 		120_000,
 		"a live session with a session file",
 	);
+	// The session file appears before the collab host registers; the footer's "collab:" marks the host up.
+	await poll(
+		async () => (execFileSync("tmux", ["-L", tmuxName, "capture-pane", "-p", "-t", "live:0"], { encoding: "utf8" }).includes("collab:") ? true : undefined),
+		120_000,
+		"the collab host footer",
+	);
+	return live;
 }
 
 describe.skipIf(!process.env.OMC_E2E)("omp children spawned by the daemon", () => {
