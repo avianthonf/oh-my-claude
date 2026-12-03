@@ -55,13 +55,14 @@ function userText(content: unknown): string {
 }
 
 let mock: Mock | undefined;
-let stopper: (() => void) | undefined;
+let stopper: (() => string) | undefined;
 
-/** Stops the mock and removes its agent dir; the next `startMock` starts afresh. */
-export function stopMock(): void {
-	stopper?.();
+/** Stops the mock and removes its agent dir (returned); the next `startMock` starts afresh. */
+export function stopMock(): string | undefined {
+	const root = stopper?.();
 	stopper = undefined;
 	mock = undefined;
+	return root;
 }
 
 /** Starts (once per process, or after `stopMock`) the mock server and its agent dir; returns the handle. */
@@ -155,6 +156,7 @@ export function startMock(): Mock {
 	stopper = () => {
 		server.stop(true);
 		rmSync(agentRoot, { recursive: true, force: true });
+		return agentRoot;
 	};
 
 	mock = {

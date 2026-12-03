@@ -207,7 +207,12 @@ export function installReaper(): void {
 		// An omp that was still exiting during a test's cleanup may have written its session again: sweep once more.
 		await removeTestSessions(...created.splice(0), ...done);
 		// bun test fires no process "exit" hooks: the mock and its agent dir go with the file's daemons.
-		stopMock();
+		// An omp still exiting may write its n-gram predictor under the agent dir: sweep once more.
+		const mockRoot = stopMock();
+		if (mockRoot) {
+			await Bun.sleep(2000);
+			rmSync(mockRoot, { recursive: true, force: true });
+		}
 		expect(left).toEqual([]);
 	}, 30_000);
 }
