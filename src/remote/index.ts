@@ -7,7 +7,7 @@ import { ALERT_INTERVAL_MS, AlertLimiter, validCidr } from "./allowlist.ts";
 import { issueTailnetToken, readRemote, type RemoteConfig, writeRemote } from "./config.ts";
 import { createHandler } from "./http.ts";
 import { createPairing, PAIR_TTL_MS } from "./pairing.ts";
-import { revokeAll } from "./oauth.ts";
+import { connectorCount, revokeAll } from "./oauth.ts";
 import { Sidecar, type SidecarStatus } from "./sidecar.ts";
 import { defaultStore, type OAuthStore } from "./store.ts";
 
@@ -37,7 +37,7 @@ function sidecarView(status: SidecarStatus): Record<string, unknown> {
 	return { state: status.state, authURL: status.authURL, url: status.url, tailnetAddr: status.tailnetAddr, error: status.error };
 }
 
-function configView(cfg: RemoteConfig, status: SidecarStatus): Record<string, unknown> {
+function configView(cfg: RemoteConfig, status: SidecarStatus, connectors: number): Record<string, unknown> {
 	return {
 		enabled: cfg.enabled,
 		hostname: cfg.hostname,
@@ -46,6 +46,7 @@ function configView(cfg: RemoteConfig, status: SidecarStatus): Record<string, un
 		tailnetUsers: cfg.tailnetUsers,
 		tailnetTags: cfg.tailnetTags,
 		tailnetTokenSet: Boolean(cfg.tailnetBearerHash),
+		connectors,
 		sidecar: sidecarView(status),
 	};
 }
@@ -132,13 +133,13 @@ export function startRemote(opts: { root: string; daemon: RemoteHost; now?: () =
 		const cfg = readRemote(layout.state);
 		switch (action) {
 			case "status":
-				return configView(cfg, sidecar.status());
+				return configView(cfg, sidecar.status(), connectorCount(store));
 			case "enable":
 				setEnabled(true);
-				return configView(readRemote(layout.state), sidecar.status());
+				return configView(readRemote(layout.state), sidecar.status(), connectorCount(store));
 			case "disable":
 				setEnabled(false);
-				return configView(readRemote(layout.state), sidecar.status());
+				return configView(readRemote(layout.state), sidecar.status(), connectorCount(store));
 			case "pair": {
 				const { code, expiresAt } = createPairing(store, now());
 				return { code, expiresAt: new Date(expiresAt).toISOString(), ttlMs: PAIR_TTL_MS };

@@ -77,6 +77,12 @@ export function revokeAll(store: OAuthStore): number {
 	return n;
 }
 
+/** Connectors authorized with claude.ai: distinct clients holding at least one unrevoked token family. */
+export function connectorCount(store: OAuthStore): number {
+	const state = store.read();
+	return new Set(Object.values(state.families).filter(f => !f.revoked).map(f => f.clientId)).size;
+}
+
 // ─── metadata ───────────────────────────────────────────────────────────────
 
 export function protectedResourceMetadata(base: string): Response {

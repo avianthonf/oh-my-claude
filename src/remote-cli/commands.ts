@@ -13,6 +13,7 @@ export interface RemoteStatus {
 	tailnetUsers?: string[];
 	tailnetTags?: string[];
 	tailnetTokenSet?: boolean;
+	connectors?: number;
 	sidecar: {
 		state: "stopped" | "starting" | "needs_login" | "ready" | "error";
 		authURL?: string;
@@ -40,15 +41,19 @@ export interface Deps {
 const POLL_MS = 1000;
 const SETUP_TIMEOUT_MS = 5 * 60_000;
 
-/** Default daemon-backed deps for the CLI entry point. */
-export function defaultDeps(version: string, print: (line: string) => void = console.log): Deps {
+/** Daemon-backed `remote` op over a CLI-role connection, which keeps the daemon alive while in use. */
+export function daemonCall(): RemoteCall {
 	const client = new DaemonClient(paths().root, "cli");
-	const call: RemoteCall = async (action, args = {}) => {
+	return async (action, args = {}) => {
 		const env = await client.call("cli", "remote", { action, ...args });
 		if (!env.ok) throw new Error(env.error ?? `remote ${action} failed`);
 		return env.data;
 	};
-	return { call, print, root: paths().state, version };
+}
+
+/** Default daemon-backed deps for the CLI entry point. */
+export function defaultDeps(version: string, print: (line: string) => void = console.log): Deps {
+	return { call: daemonCall(), print, root: paths().state, version };
 }
 
 function printStatus(s: RemoteStatus, print: (line: string) => void): void {
@@ -88,6 +93,29 @@ function reportSidecar(s: RemoteStatus, print: (line: string) => void, view: Sig
 	return false;
 }
 
+export interface EnableOpts {
+	call: RemoteCall;
+	print: (line: string) => void;
+	sleep?: (ms: number) => Promise<void>;
+	/** Max wait for the sidecar to reach ready/error. */
+	timeoutMs?: number;
+}
+
+/** Enables remote access and polls the sidecar until ready or error. Resolves the last status, or undefined on timeout. */
+export async function enableAndWait(opts: EnableOpts): Promise<RemoteStatus | undefined> {
+	const sleep = opts.sleep ?? Bun.sleep;
+	const deadline = Date.now() + (opts.timeoutMs ?? SETUP_TIMEOUT_MS);
+	const view: SignInView = { waiting: false };
+	const tty = Boolean(process.stdout.isTTY);
+	let status = (await opts.call("enable")) as RemoteStatus;
+	for (;;) {
+		if (reportSidecar(status, opts.print, view, tty)) return status;
+		if (Date.now() >= deadline) return undefined;
+		await sleep(POLL_MS);
+		status = (await opts.call("status")) as RemoteStatus;
+	}
+}
+
 /** Installs the sidecar (unless OMC_TSNET_BIN supplies one), enables remote, and waits for ready/error. */
 export async function setup(deps: Deps): Promise<number> {
 	const env = deps.env ?? process.env;
@@ -98,19 +126,10 @@ export async function setup(deps: Deps): Promise<number> {
 		const bin = await install({ root: deps.root, version: deps.version });
 		deps.print(`installed sidecar: ${bin}`);
 	}
-	const sleep = deps.sleep ?? Bun.sleep;
-	const deadline = Date.now() + (deps.setupTimeoutMs ?? SETUP_TIMEOUT_MS);
-	const view: SignInView = { waiting: false };
-	const tty = Boolean(process.stdout.isTTY);
-	let status = (await deps.call("enable")) as RemoteStatus;
-	for (;;) {
-		if (reportSidecar(status, deps.print, view, tty)) break;
-		if (Date.now() >= deadline) {
-			deps.print("timed out waiting for the sidecar; run `oh-my-claude remote status`");
-			return 1;
-		}
-		await sleep(POLL_MS);
-		status = (await deps.call("status")) as RemoteStatus;
+	const status = await enableAndWait({ call: deps.call, print: deps.print, sleep: deps.sleep, timeoutMs: deps.setupTimeoutMs });
+	if (!status) {
+		deps.print("timed out waiting for the sidecar; run `oh-my-claude remote status`");
+		return 1;
 	}
 	return status.sidecar.state === "ready" ? 0 : 1;
 }

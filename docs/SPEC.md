@@ -88,8 +88,8 @@ The MCP server (Claude Code: stdio, local and remote) exposes exactly the same t
   1. [done 2026-12-04: src/setup/path.ts, test/setup/path.test.ts] Put the launcher on PATH: no rc edit if `~/.local/bin` is already on PATH; otherwise pick the right rc file (macOS login shells: `.zprofile` vs `.zshrc`), explain why, show the exact line and ask before editing.
   2. [done 2026-12-04: src/setup/path.ts shimStep] Offer the shim (y/n).
   3. [done 2026-12-04: src/setup/sidecar.ts, test/setup/sidecar.test.ts; real download unverified until v0.1.0] Get the sidecar: signed-release download (minisign over sha256sums); local build only as a maintainer fallback (`OMC_SETUP_BUILD_SIDECAR=1`, Go on PATH, never after a rejected signature).
-  4. [todo] Run remote setup with the exact Tailscale admin-console fixes.
-  5. [todo] Pair.
+  4. [done 2026-12-04: src/setup/remote.ts remoteStep, enableAndWait in src/remote-cli/commands.ts; tests test/setup/remote.test.ts; live Tailscale run is part of the acceptance gate] Run remote setup with the exact Tailscale admin-console fixes.
+  5. [done 2026-12-04: src/setup/remote.ts pairStep; `remote status` reports `connectors` (src/remote/oauth.ts connectorCount, test/remote/connectors.test.ts), so the step skips once a connector is authorized] Pair.
   6. [todo] Print the connector URL and the exact claude.ai "Add custom connector" choices: Authentication = Sign in now; OAuth client = "Register automatically" (NOT the recommended "Use Claude's published identity", which needs CIMD, item 17); Transport = Streamable HTTP; plus the per-tool approval settings of §4.3.
   7. [todo] Print the same for Claude Code (stdio local and remote).
 - [blocked: Af's minisign key] Signed release v0.1.0 (item 12). Everything else is prepared so cutting it is the only remaining step; exact commands in docs/RELEASE.md. Order: generate key → commit pinned pubkey → set secrets → tag.
