@@ -87,7 +87,7 @@ The MCP server (Claude Code: stdio, local and remote) exposes exactly the same t
 - `oh-my-claude setup` is an interactive, re-runnable wizard; each step skips itself if already done. `--yes` never silently approves rc edits or deletions and prints every change it made.
   1. [done 2026-12-04: src/setup/path.ts, test/setup/path.test.ts] Put the launcher on PATH: no rc edit if `~/.local/bin` is already on PATH; otherwise pick the right rc file (macOS login shells: `.zprofile` vs `.zshrc`), explain why, show the exact line and ask before editing.
   2. [done 2026-12-04: src/setup/path.ts shimStep] Offer the shim (y/n).
-  3. [todo] Get the sidecar: signed-release download (minisign over sha256sums); local build only as a maintainer fallback.
+  3. [done 2026-12-04: src/setup/sidecar.ts, test/setup/sidecar.test.ts; real download unverified until v0.1.0] Get the sidecar: signed-release download (minisign over sha256sums); local build only as a maintainer fallback (`OMC_SETUP_BUILD_SIDECAR=1`, Go on PATH, never after a rejected signature).
   4. [todo] Run remote setup with the exact Tailscale admin-console fixes.
   5. [todo] Pair.
   6. [todo] Print the connector URL and the exact claude.ai "Add custom connector" choices: Authentication = Sign in now; OAuth client = "Register automatically" (NOT the recommended "Use Claude's published identity", which needs CIMD, item 17); Transport = Streamable HTTP; plus the per-tool approval settings of §4.3.
