@@ -36,6 +36,7 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 14. [done] The extension loads at most once per omp process (daemon `-e` plus the installed plugin): a process-wide guard symbol; the first copy wins. (added 2026-12-02)
 15. [done] Plugin updates replace the daemon safely. Daemon and extension compute a content hash of the installed src/ tree. A hello carrying the installed hash, differing from the running daemon's, starts a drain: new spawns are refused ("daemon updating to new oh-my-claude code, retry in a moment"); the daemon waits until no request is in flight and no spawned session is busy, notifies attached chats, records spawned sessions in restore.json and exits; the next daemon restores them with --restore and reattaches their chats. (added 2026-12-02)
 16. [todo] [UNVERIFIED] Possible duplicate "Claude (chat X) attached" row after a plan "keep": omp reloads the extension; a chat attaching between the reload and the welcome may be logged twice. Not seen in tests. (added 2026-12-03)
+17. [todo] CIMD support (Client ID Metadata Document) so claude.ai's recommended "Use Claude's published identity" OAuth option works; today only DCR ("Register automatically") works. Not this phase. (added 2026-12-04)
 
 ## 3. Everything visible inside omp [done 2026-12-02: prompts carry "[Claude · chat <id>] "; one-line display-only rows (omp `excludeFromContext` custom messages, kept out of the model's context) for "→ sent to Claude (chat X), run N", attach/detach, plan approvals/feedback via message, and "Claude (chat X) ran: <tool> <args>" for control/exec/agents/answer/link/rpc_raw/takeover; verified live on `omp --resume` by test/e2e/visibility.e2e.test.ts]
 - Every message Claude sends to an omp session, and every reply omp sends back to Claude, appears in that omp session's own transcript as it happens, labelled with the chat (e.g. "Claude (chat omc-test): …").
@@ -80,3 +81,17 @@ The MCP server (Claude Code: stdio, local and remote) exposes exactly the same t
 - A single tool call is cut off around 60 s on claude.ai, so long omp runs are followed by repeated `status` waits within one Claude turn.
 - A chat keeps the tool list it loaded at its start. After tools change, start a new chat.
 - Connectors can only be added from claude.ai on the web.
+
+## 7. Fresh-install experience [todo] (Af 2026-12-03)
+- Goal: someone with only a fresh omp install gets from zero to a working claude.ai connector with: one plugin install command, one `oh-my-claude setup` command, the Tailscale sign-in, and the claude.ai form. No Go, Nix, Bun or manual PATH edits.
+- `oh-my-claude setup` is an interactive, re-runnable wizard; each step skips itself if already done. `--yes` never silently approves rc edits or deletions and prints every change it made.
+  1. [todo] Put the launcher on PATH: no rc edit if `~/.local/bin` is already on PATH; otherwise pick the right rc file (macOS login shells: `.zprofile` vs `.zshrc`), explain why, show the exact line and ask before editing.
+  2. [todo] Offer the shim (y/n).
+  3. [todo] Get the sidecar: signed-release download (minisign over sha256sums); local build only as a maintainer fallback.
+  4. [todo] Run remote setup with the exact Tailscale admin-console fixes.
+  5. [todo] Pair.
+  6. [todo] Print the connector URL and the exact claude.ai "Add custom connector" choices: Authentication = Sign in now; OAuth client = "Register automatically" (NOT the recommended "Use Claude's published identity", which needs CIMD, item 17); Transport = Streamable HTTP; plus the per-tool approval settings of §4.3.
+  7. [todo] Print the same for Claude Code (stdio local and remote).
+- [blocked: Af's minisign key] Signed release v0.1.0 (item 12). Everything else is prepared so cutting it is the only remaining step; exact commands in docs/RELEASE.md. Order: generate key → commit pinned pubkey → set secrets → tag.
+- The public repo must be pushed before any fresh-install test, since the plugin installs from GitHub.
+- Acceptance (release gate) [todo]: a fresh install on a clean macOS user account, and a Linux container for the CLI/daemon parts, following ONLY the README, with every friction point logged and fixed.

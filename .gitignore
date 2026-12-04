@@ -6,3 +6,4 @@ sidecar/omc-tsnet
 .env.*
 remote.json
 oauth.json
+.omp/
