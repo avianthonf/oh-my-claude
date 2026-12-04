@@ -9,6 +9,8 @@ const USAGE = `usage: oh-my-claude <command>
   daemon               run the session daemon in the foreground
   wrap <cmd> [args]    run <cmd> on a PTY that exposes screen/type over OMC_WRAP_SOCK
   install-shim [--dir] write the omp shim and the oh-my-claude launcher (both to ~/.local/bin by default)
+  setup [--yes] [--dry-run]
+                       guided first-time setup (PATH, shim, sidecar, remote, pairing, connector settings); re-runnable
   install-claude-code  print the command that registers this server with Claude Code
   dev install-stable [<commit>]
                        install the plugin from a committed revision (frozen worktree; default HEAD)
@@ -32,6 +34,14 @@ switch (command) {
 			process.exit(2);
 		}
 		process.exit(await runRemoteMcp({ remote, tokenEnv: t >= 0 ? (process.argv[t + 1] ?? "OMC_TOKEN") : "OMC_TOKEN" }));
+	}
+	case "setup": {
+		// Lazy: the wizard pulls in the remote and install code.
+		const { runSetup, terminalIo } = await import("./setup/wizard.ts");
+		const { defaultSteps } = await import("./setup/steps.ts");
+		const args = process.argv.slice(3);
+		const r = await runSetup(await defaultSteps(), terminalIo(), { yes: args.includes("--yes"), dryRun: args.includes("--dry-run") });
+		process.exit(r.exitCode);
 	}
 	case "remote": {
 		// Lazy: setup downloads and verifies the sidecar; nothing else needs that code.
