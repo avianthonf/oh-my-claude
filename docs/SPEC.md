@@ -85,8 +85,8 @@ The MCP server (Claude Code: stdio, local and remote) exposes exactly the same t
 ## 7. Fresh-install experience [todo] (Af 2026-12-03)
 - Goal: someone with only a fresh omp install gets from zero to a working claude.ai connector with: one plugin install command, one `oh-my-claude setup` command, the Tailscale sign-in, and the claude.ai form. No Go, Nix, Bun or manual PATH edits.
 - `oh-my-claude setup` is an interactive, re-runnable wizard; each step skips itself if already done. `--yes` never silently approves rc edits or deletions and prints every change it made.
-  1. [todo] Put the launcher on PATH: no rc edit if `~/.local/bin` is already on PATH; otherwise pick the right rc file (macOS login shells: `.zprofile` vs `.zshrc`), explain why, show the exact line and ask before editing.
-  2. [todo] Offer the shim (y/n).
+  1. [done 2026-12-04: src/setup/path.ts, test/setup/path.test.ts] Put the launcher on PATH: no rc edit if `~/.local/bin` is already on PATH; otherwise pick the right rc file (macOS login shells: `.zprofile` vs `.zshrc`), explain why, show the exact line and ask before editing.
+  2. [done 2026-12-04: src/setup/path.ts shimStep] Offer the shim (y/n).
   3. [todo] Get the sidecar: signed-release download (minisign over sha256sums); local build only as a maintainer fallback.
   4. [todo] Run remote setup with the exact Tailscale admin-console fixes.
   5. [todo] Pair.

@@ -25,6 +25,12 @@ export function installLauncher(dirArg?: string): { target: string; dir: string;
 	return { target, dir, onPath, changed: true };
 }
 
+/** True when `dir` already holds the launcher that installLauncher would write. Read-only. */
+export function launcherIsCurrent(dir: string): boolean {
+	const target = join(dir, LAUNCHER_NAME);
+	return existsSync(target) && readFileSync(target, "utf8") === launcherScript(new URL("../cli.ts", import.meta.url).pathname);
+}
+
 /**
  * Resolves the first omp on PATH that is not an oh-my-claude omp shim (files containing the shim marker), then runs
  * the installed CLI with omp's embedded Bun. The CLI path is absolute, so the launcher works from any cwd.
