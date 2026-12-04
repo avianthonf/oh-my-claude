@@ -20,7 +20,7 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 - Plan mode: earlier builds started sessions in plan mode by default (`sessions open` plan=true unless plan:false) and entered plan mode on a live session's first chat attach (superseded by Af 2026-12-03: bridge never forces plan mode; omp config decides). `open` without a plan flag and every attach leave the mode alone; plan:true/false on `open` are explicit opt-ins; restores keep omp's choice. Plan review as a conversation turn (§4.1) is unchanged.
 
 ## 2. Pending items (do in this order, clean commits) 
-1. [todo] Push README (needs Af's yes).
+1. [done 2026-12-04, Af's yes] Pushed all local commits (33fa15d..293f82b) to github.com/avianthonf/oh-my-claude after a clean gitleaks scan of the full history (64 commits) and a personal-data grep (no transcripts, home paths, audit logs or tokens).
 2. [done 2026-12-02, Af's yes] `collab.autoStart: view` in Af's `~/.omp/agent/config.yml` (appended, nothing else changed). Least privilege: `link` gives view links; control links are refused by omp ("host … does not publish control access"). Verified: `link` on a live session returned an `https://my.omp.sh/#…` view URL.
 3. [deferred by Af 2026-12-02: keeps subscription OAuth for now; ToS risk noted] omp uses the Anthropic subscription OAuth (credential 6), which violates Anthropic's third-party terms; the alternative is an API key or OpenRouter.
 4. [done 2026-12-02] Re-test the six live-test fixes over a real MCP client on HTTP `/mcp` (test/e2e/mcp-http.e2e.test.ts): plan keep stays bound with planReview native, isIdle false during a turn, every summarized event under 4 KB, link, slash command typed over a real ghost suggestion (omp `composer.predictions`, default on; the predictor skips trivial turns), session paging; reconnect in reconnect.e2e.
@@ -30,7 +30,7 @@ Owner: Af. This file is the single source of truth for what oh-my-claude must do
 8. [deferred by Af 2026-12-02] Re-test on omp 19.4.1 before updating. Everything stays pinned to 19.3.0 behaviour.
 9. [done: superseded by §3] Superseded by section 3 (events visible inside omp). (clarified 2026-12-02)
 10. [todo] Root cause of the extension disconnect after plan "keep" (pid changed 16808 → 16997). Skipped by Af 2026-12-02; findings: no re-exec, a second omp claimed the session id (pid 16997), ran on pre-33fa15d code, see audit logging (ext_hello/ext_bye/pty_spawn/pty_exit).
-11. [todo] File the upstream issues in docs/upstream/ (Af's yes; public).
+11. [done 2026-12-04, Af's yes] Filed upstream on omp 19.3.0: can1357/oh-my-pi#21766 (extension API for non-TUI frontends) and #21767 (ctx.queue and ctx.subagents), with public links and an offer to implement.
 12. [blocked: Af's minisign key] Signed release: Af generates the minisign key, sets secrets, tags v0.1.0. Everything else is prepared; exact commands in docs/RELEASE.md (2026-12-04).
 13. [done] A second hello for a session whose extension connection is still open must not take over the binding: the live connection wins; the newcomer gets "session already attached by pid X", is logged (`ext_rejected`) and goes inert. Takeover only after the old connection closed (incl. the reattach window). A spawn token whose session is bound to a live connection is ignored. (added 2026-12-02)
 14. [done] The extension loads at most once per omp process (daemon `-e` plus the installed plugin): a process-wide guard symbol; the first copy wins. (added 2026-12-02)
