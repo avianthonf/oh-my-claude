@@ -53,9 +53,12 @@ switch (command) {
 		// Lazy: importing the daemon starts it, so only the `daemon` subcommand may load it.
 		await import("./daemon/main.ts");
 		break;
-	case "install-claude-code":
-		console.log("claude mcp add oh-my-claude -- bunx github:<owner>/oh-my-claude mcp");
+	case "install-claude-code": {
+		// Lazy, like every subcommand here: the tool list pulls in the MCP SDK, which other commands don't need.
+		const { claudeCodeLines } = await import("./setup/instructions.ts");
+		for (const line of claudeCodeLines()) console.log(line);
 		break;
+	}
 	case "wrap": {
 		// Lazy: pulls in the headless terminal, which only this subcommand needs.
 		const { runWrap } = await import("./wrap/run.ts");

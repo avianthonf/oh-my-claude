@@ -6,7 +6,7 @@ It's one omp plugin. While at least one omp window is open, a small background h
 
 ## Quick start
 
-You only do this once. Steps 1–3 happen in your terminal on the machine that runs omp. Step 4 happens on claude.ai.
+You only do this once, on the machine that runs omp. You need omp and nothing else: no Go, Bun or Nix.
 
 ### 1. Install the plugin
 
@@ -14,66 +14,46 @@ You only do this once. Steps 1–3 happen in your terminal on the machine that r
 omp plugin install github:avianthonf/oh-my-claude
 ```
 
-This also installs an `oh-my-claude` command in `~/.local/bin`. If your shell can't find it, add that folder to your PATH (zsh shown):
+This also writes an `oh-my-claude` command to `~/.local/bin`.
+
+### 2. Run the setup wizard
 
 ```sh
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && export PATH="$HOME/.local/bin:$PATH"
-oh-my-claude remote status        # should print: remote: disabled … sidecar: stopped
+~/.local/bin/oh-my-claude setup
 ```
 
-Recommended: let Claude fully control every omp window you open, including slash commands and dialogs:
+It walks through every step below and asks before changing anything. Each step skips itself once done, so you can rerun it any time (for example after fixing something it pointed out). `--dry-run` shows what it would do; `--yes` approves every question but still prints each one and each change.
 
-```sh
-oh-my-claude install-shim
-```
-
-Open a **new** terminal afterwards so plain `omp` goes through the shim.
+1. **PATH.** If `~/.local/bin` isn't on your PATH, it shows the exact line and the file it would add it to (`~/.zprofile` for zsh on macOS, because Terminal opens login shells; `~/.zshrc`/`~/.bashrc` on Linux; `~/.bash_profile` for bash on macOS; fish's `conf.d`). Open a new terminal afterwards. From then on, plain `oh-my-claude` works.
+2. **Shim (optional, recommended).** Lets Claude fully control every omp window you open, including slash commands and dialogs. Open a new terminal afterwards so plain `omp` goes through it.
+3. **Sidecar.** Downloads the remote helper `omc-tsnet` from the signed GitHub release and checks its signature. Nothing is installed if the check fails.
+4. **Remote access.** Starts Tailscale. The first time, it prints `sign in: https://login.tailscale.com/…`: open it, sign in (a free account is fine) and approve the node `oh-my-claude`. The login is saved. If it prints a fix, do it, then rerun `oh-my-claude setup`:
+   - `https_disabled`: open https://login.tailscale.com/admin/dns and click **Enable HTTPS**.
+   - `funnel_not_allowed`: open https://login.tailscale.com/admin/acls/file and **add** this block (don't replace the file), then save:
+     ```json
+     "nodeAttrs": [{"target": ["autogroup:member"], "attr": ["funnel"]}]
+     ```
+   Done when it prints `ready: connector URL https://oh-my-claude.<your-tailnet>.ts.net/mcp`. The URL never changes.
+5. **Pairing code.** A 6-word one-time code, valid for 10 minutes. If it expires, run `oh-my-claude remote pair`.
+6. **claude.ai.** It prints the URL and the exact form choices; they're also below.
+7. **Claude Code.** It prints the commands; they're also below.
 
 > **Updating:** run the same `omp plugin install …` command again, then close all omp windows, wait about 10 seconds, and open omp again.
 
-### 2. Get the remote helper (sidecar)
-
-Until the first signed release is published, build it locally. You need Go; this uses Nix to get it temporarily:
-
-```sh
-cd ~/Projects/oh-my-claude/sidecar && nix shell nixpkgs#go -c sh -c 'CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$HOME/.omp/oh-my-claude/bin/omc-tsnet" .'; cd -
-"$HOME/.omp/oh-my-claude/bin/omc-tsnet"     # prints: usage: omc-tsnet serve|client [flags]
-```
-
-(Change the first path to wherever you cloned this repo. Once signed releases exist, `remote setup` downloads and verifies the sidecar for you and this step disappears.)
-
-### 3. Turn on remote access
-
-```sh
-oh-my-claude remote setup
-```
-
-- **First time:** it prints `sign in: https://login.tailscale.com/…`. Open it, sign in to Tailscale (a free account is fine) and approve the node `oh-my-claude`. You only do this once, because the login is saved.
-- **If it prints a fix,** do it, then run `remote setup` again:
-  - `https_disabled`: open https://login.tailscale.com/admin/dns and click **Enable HTTPS**.
-  - `funnel_not_allowed`: open https://login.tailscale.com/admin/acls/file and **add** this block (don't replace the file), then save:
-    ```json
-    "nodeAttrs": [{"target": ["autogroup:member"], "attr": ["funnel"]}]
-    ```
-- **Done when** it prints `ready: connector URL https://oh-my-claude.<your-tailnet>.ts.net/mcp`. Copy that URL. It never changes.
-
-### 4. Add the connector on claude.ai
+### 3. Add the connector on claude.ai
 
 1. **Open an omp window and keep it open.** Claude can only reach omp while at least one omp window is running.
-2. Get a one-time code, which is valid for 10 minutes:
-   ```sh
-   oh-my-claude remote pair
-   ```
-3. On **claude.ai in a browser** (connectors can't be added from the phone app): **Settings → Connectors → Add custom connector**. Paste the URL from step 3 and choose:
+2. On **claude.ai in a browser** (connectors can't be added from the phone app): **Settings → Connectors → Add custom connector**. Paste the connector URL and choose:
 
    | Setting | Choose |
    |---|---|
    | Authentication | **Sign in now** |
-   | OAuth client | **Register automatically** (not "Use Claude's published identity") |
+   | OAuth client | **Register automatically**. Not the recommended "Use Claude's published identity": oh-my-claude doesn't support it yet. |
    | Request headers | leave empty |
    | Transport | **Streamable HTTP** |
 
-4. Click **Connect**. On the page that opens, type the 6-word code, leave all three permissions ticked, and click **Authorize**. Your omp window shows `Claude connector authorized: …`.
+3. Click **Connect**. On the page that opens, type the pairing code, leave all three permissions ticked, and click **Authorize**. Your omp window shows `Claude connector authorized: …`.
+4. Set the [tool approvals](#tool-approvals).
 5. **Start a new Claude chat** so the tools load, and ask Claude to list your omp sessions.
 
 That's it. The connector now works from claude.ai web, desktop and the phone app whenever an omp window is open.
@@ -83,7 +63,7 @@ That's it. The connector now works from claude.ai web, desktop and the phone app
 **Same machine as omp:**
 
 ```sh
-claude mcp add omp -- oh-my-claude mcp
+claude mcp add oh-my-claude -- oh-my-claude mcp
 ```
 
 There's no token or login: it talks to the local helper directly.
@@ -103,17 +83,15 @@ There's no token or login: it talks to the local helper directly.
 
 ## Connect Claude Code from another machine
 
-This path needs **Bun** on the Claude Code machine (https://bun.sh), and that machine must be on the same Tailscale network. On the omp machine:
+Not yet tested on a second device. Both machines must be on the same Tailscale network.
 
-```sh
-oh-my-claude remote token     # shown once; copy it
-```
+1. On the Claude Code machine: install omp and this plugin (`omp plugin install github:avianthonf/oh-my-claude`), then run `~/.local/bin/oh-my-claude setup`. Only the PATH and sidecar steps are needed there.
+2. On the omp machine: `oh-my-claude remote token` (shown once; copy it), and add the Claude Code machine's Tailscale login to `"tailnetUsers"` in `~/.omp/oh-my-claude/remote.json`.
+3. On the Claude Code machine:
 
-On the Claude Code machine:
-
-```sh
-claude mcp add omp -e OMC_TOKEN=<token> -- bunx github:avianthonf/oh-my-claude mcp --remote oh-my-claude
-```
+   ```sh
+   claude mcp add oh-my-claude -e OMC_TOKEN=<token> -- oh-my-claude mcp --remote oh-my-claude
+   ```
 
 ## Capability ladder
 
@@ -151,13 +129,13 @@ Other commands: `oh-my-claude remote enable|disable|status`, `oh-my-claude remot
 Default tools are `sessions`, `message` and `status`. Every other tool (`control`, `events`, `answer`, `agents`, `exec`, `link`, `rpc_raw`, `close_session`, `takeover`) changes omp state or runs commands, so approve those per tool.
 
 - **claude.ai:** Customize → Connectors → oh-my-claude. Set `sessions`, `message` and `status` to "Always allow", and every other tool to "Needs approval".
-- **Claude Code:** in `~/.claude/settings.json`, allow the default tools of the `omp` server (the name from `claude mcp add omp`). Other tools then prompt:
+- **Claude Code:** in `~/.claude/settings.json`, allow the default tools of the `oh-my-claude` server (the name from `claude mcp add oh-my-claude`). Other tools then prompt:
 
   ```json
-  { "permissions": { "allow": ["mcp__omp__sessions", "mcp__omp__message", "mcp__omp__status"] } }
+  { "permissions": { "allow": ["mcp__oh-my-claude__sessions", "mcp__oh-my-claude__message", "mcp__oh-my-claude__status"] } }
   ```
 
-- **Backstop:** `"disabledTools": ["exec", "rpc_raw"]` in `~/.omp/run/oh-my-claude/remote.json` hides those tools from remote clients (funnel and tailnet), applied per request. Only extra tools can be disabled. The local stdio server is not affected.
+- **Backstop:** `"disabledTools": ["exec", "rpc_raw"]` in `~/.omp/oh-my-claude/remote.json` hides those tools from remote clients (funnel and tailnet), applied per request. Only extra tools can be disabled. The local stdio server is not affected.
 - Tool annotations are hints only; the clients decide what to ask.
 
 ## Maintainer
@@ -172,21 +150,7 @@ oh-my-claude dev install-stable [<commit>]   # default HEAD
 
 This checks the commit out, detached, in a git worktree at `~/.omp/oh-my-claude/stable`, installs its dependencies, and runs `omp plugin install` on it. To update, run the tests, then run the command again with the newer commit. Running omp sessions pick up the new code via the daemon's update drain.
 
-Release signing uses minisign. Never let an agent generate the key.
-
-1. Generate the key pair locally (on your machine, not in CI or by an agent):
-
-   ```sh
-   minisign -G
-   ```
-
-2. Add GitHub Actions secrets in the repository settings:
-   - `MINISIGN_SECRET_KEY`: the contents of the secret key file
-   - `MINISIGN_PASSWORD`: the key's password
-
-3. Paste the public key (the base64 line from `minisign.pub`, second line) into `MINISIGN_PUBKEY` in `src/remote-cli/verify.ts`. Until this is set, `remote setup` refuses to install the sidecar, by design.
-
-4. Cut a release by pushing a tag `vX.Y.Z`. The release workflow (`.github/workflows/release.yml`) builds `omc-tsnet` for darwin and linux, writes `sha256sums.txt`, signs it with minisign, and uploads everything to the GitHub release.
+Release signing and cutting a release: see [docs/RELEASE.md](docs/RELEASE.md). Never let an agent generate the signing key. Until the public key is pinned in `src/remote-cli/verify.ts`, the sidecar can't be downloaded; maintainers build it locally with `OMC_SETUP_BUILD_SIDECAR=1 oh-my-claude setup` (needs Go).
 
 ## Known limitations
 
